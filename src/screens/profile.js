@@ -192,20 +192,36 @@ export function ProfileScreen() {
       placeholder: 'Nama pemain',
     });
 
+    let activeBlobUrl = null;
     const fileInput = el('input', {
       type: 'file',
-      accept: 'image/png,image/jpeg,image/webp',
-      class: 'hidden',
+      accept: 'image/*',
+      style: {
+        position: 'fixed',
+        top: '-9999px',
+        left: '-9999px',
+        width: '1px',
+        height: '1px',
+        opacity: '0',
+        pointerEvents: 'none',
+      },
       onChange: (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        if (!file.type.startsWith('image/')) {
+        const mime = String(file.type || '').toLowerCase();
+        if (mime === 'image/svg+xml' || (mime && !mime.startsWith('image/'))) {
           toast('Pilih file gambar JPG, PNG, atau WebP', 'bad');
+          e.target.value = '';
           return;
         }
+        if (activeBlobUrl) {
+          try { URL.revokeObjectURL(activeBlobUrl); } catch {}
+        }
         pendingFile = file;
-        previewUrl = URL.createObjectURL(file);
+        activeBlobUrl = URL.createObjectURL(file);
+        previewUrl = activeBlobUrl;
         activeTab = 'gallery';
+        e.target.value = '';
         draw();
       },
     });
@@ -323,6 +339,7 @@ export function ProfileScreen() {
                 let finalUrl = previewUrl;
                 if (pendingFile) {
                   const res = await uploadProfileAvatar(pendingFile);
+                  if (!res?.url) throw new Error('Gagal memproses foto dari galeri');
                   finalUrl = res.url;
                 }
                 const updated = await updateProfile({
@@ -330,6 +347,10 @@ export function ProfileScreen() {
                   avatar_url: finalUrl,
                   avatar_emoji: selectedPreset,
                 });
+                if (activeBlobUrl) {
+                  try { URL.revokeObjectURL(activeBlobUrl); } catch {}
+                  activeBlobUrl = null;
+                }
                 applyProfile(updated);
                 sfx.reward();
                 toast('Profil berhasil diperbarui', 'ok');

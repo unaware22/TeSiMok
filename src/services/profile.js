@@ -2,10 +2,19 @@
  * services/profile.js
  * Profile reads, mutations, life regen, and avatar upload (Supabase Storage + local fallback).
  */
-import { supabase, rpc } from './supabase.js';
+import { supabase, rpc, getSession, signInAnonymouslyAsGuest } from './supabase.js';
 import { LIFE_REGEN_MS, MAX_LIVES } from '../config/game.js';
-import { getLocalStore, updateLocalProfile, loadGuestProfileSnapshot, mergeGuestStats } from './fallback-data.js';
+import {
+  getLocalStore,
+  updateLocalProfile,
+  loadGuestProfileSnapshot,
+  saveGuestProfileSnapshot,
+  mergeGuestStats,
+  getOrCreateGuestIdentity,
+} from './fallback-data.js';
 import { sanitizeProfilePatch, validateAvatarFile } from '../lib/security.js';
+
+let storageBucketUnavailable = false;
 
 // ============================================================
 // Reads
@@ -132,30 +141,42 @@ export function computeLifeState(profile) {
  * @returns {Promise<{ url: string, storedInCloud: boolean }>}
  */
 export async function uploadProfileAvatar(file) {
-  await validateAvatarFile(file, 5 * 1024 * 1024);
+  await validateAvatarFile(file, 12 * 1024 * 1024);
 
   const { blob, dataUrl } = await compressAvatarImage(file, 256);
 
-  try {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const path = `${user.id}/avatar_${Date.now()}.webp`;
-      const { error: uploadErr } = await supabase.storage
-        .from('avatars')
-        .upload(path, blob, {
-          contentType: blob.type || 'image/webp',
-          upsert: true,
-        });
+  if (!storageBucketUnavailable) {
+    try {
+      const session = await Promise.race([
+        getSession(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
+      ]);
+      const user = session?.user;
+      if (user) {
+        const ext = blob?.type === 'image/jpeg' ? 'jpg' : 'webp';
+        const path = `${user.id}/avatar_${Date.now()}.${ext}`;
+        const { error: uploadErr } = await Promise.race([
+          supabase.storage
+            .from('avatars')
+            .upload(path, blob, {
+              contentType: blob?.type || 'image/jpeg',
+              upsert: true,
+            }),
+          new Promise((resolve) => setTimeout(() => resolve({ error: new Error('timeout') }), 3000)),
+        ]);
 
-      if (!uploadErr) {
-        const { data: pub } = supabase.storage.from('avatars').getPublicUrl(path);
-        if (pub?.publicUrl) {
-          return { url: pub.publicUrl, storedInCloud: true };
+        if (!uploadErr) {
+          const { data: pub } = supabase.storage.from('avatars').getPublicUrl(path);
+          if (pub?.publicUrl) {
+            return { url: pub.publicUrl, storedInCloud: true };
+          }
+        } else if (String(uploadErr.message || '').toLowerCase().includes('bucket not found')) {
+          storageBucketUnavailable = true;
         }
       }
+    } catch (err) {
+      console.warn('[profile] Supabase Storage upload fallback to compact data URL:', err.message);
     }
-  } catch (err) {
-    console.warn('[profile] Supabase Storage upload fallback to local data URL:', err.message);
   }
 
   return { url: dataUrl, storedInCloud: false };
@@ -167,12 +188,16 @@ function compressAvatarImage(file, size = 256) {
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Format gambar tidak didukung.'));
+      img.onerror = () => reject(new Error('Format gambar tidak didukung browser. Gunakan JPG, PNG, atau WebP.'));
       img.onload = () => {
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d');
+
+        // Fill clean backdrop before drawing (for transparent PNGs converted to JPEG)
+        ctx.fillStyle = '#181715';
+        ctx.fillRect(0, 0, size, size);
 
         // Center-crop square
         const side = Math.min(img.width, img.height);
@@ -180,25 +205,32 @@ function compressAvatarImage(file, size = 256) {
         const sy = (img.height - side) / 2;
         ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
 
-        // Prefer WebP; if browser doesn't support WebP encoding (falls back to huge PNG), encode as compact JPEG!
+        // Prefer WebP; fall back to compact JPEG (never huge uncompressed PNG!)
         let mime = 'image/webp';
-        let dataUrl = canvas.toDataURL(mime, 0.84);
+        let quality = 0.82;
+        let dataUrl = canvas.toDataURL(mime, quality);
         if (!dataUrl.startsWith('data:image/webp')) {
           mime = 'image/jpeg';
-          dataUrl = canvas.toDataURL(mime, 0.84);
+          dataUrl = canvas.toDataURL(mime, quality);
         }
+        // Guarantee compact payload (< 120 KB) for fast DB sync & Donation leaderboard rendering
+        if (dataUrl.length > 120_000) {
+          quality = 0.66;
+          dataUrl = canvas.toDataURL(mime, quality);
+        }
+
         canvas.toBlob(
           (blob) => {
             if (!blob || blob.type === 'image/png') {
               canvas.toBlob((jpgBlob) => {
-                resolve({ blob: jpgBlob, dataUrl: canvas.toDataURL('image/jpeg', 0.84) });
-              }, 'image/jpeg', 0.84);
+                resolve({ blob: jpgBlob, dataUrl: canvas.toDataURL('image/jpeg', quality) });
+              }, 'image/jpeg', quality);
               return;
             }
             resolve({ blob, dataUrl });
           },
           mime,
-          0.84,
+          quality,
         );
       };
       img.src = String(reader.result);
@@ -289,19 +321,53 @@ export async function updateProfile(patch) {
 
   // Always update local cache immediately for instant UI responsiveness
   const localUpdated = updateLocalProfile(safePatch);
+  const wasGuest = Boolean(localUpdated?.is_guest || String(localUpdated?.display_name || '').startsWith('Guest#'));
 
   try {
-    const userId = await currentUserId();
-    const { data, error } = await supabase
-      .from('profiles')
-      .update(safePatch)
-      .eq('id', userId)
-      .select()
-      .single();
+    let session = await Promise.race([
+      getSession(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]);
+
+    // If a Guest lacks an active Supabase session, silently restore/create an Anonymous session so avatar_url syncs to Supabase!
+    if (!session?.user && wasGuest) {
+      const guest = getOrCreateGuestIdentity();
+      const res = await Promise.race([
+        signInAnonymouslyAsGuest(
+          safePatch.display_name || localUpdated?.display_name || guest.display_name,
+          safePatch.avatar_emoji || localUpdated?.avatar_emoji || guest.avatar_emoji,
+        ),
+        new Promise((resolve) => setTimeout(() => resolve({ data: null }), 4500)),
+      ]);
+      if (res?.data?.session?.user) {
+        session = res.data.session;
+      }
+    }
+
+    const userId = session?.user?.id || await currentUserId();
+    const upsertRow = {
+      id: userId,
+      display_name: safePatch.display_name || localUpdated?.display_name || 'Pemain',
+      avatar_emoji: safePatch.avatar_emoji || localUpdated?.avatar_emoji || 'preset:shades',
+      ...safePatch,
+    };
+
+    const { data, error } = await Promise.race([
+      supabase
+        .from('profiles')
+        .upsert(upsertRow, { onConflict: 'id' })
+        .select()
+        .single(),
+      new Promise((resolve) => setTimeout(() => resolve({ data: null, error: new Error('timeout') }), 4500)),
+    ]);
 
     if (!error && data) {
-      updateLocalProfile(data);
-      return normalizeProfile(data);
+      const merged = updateLocalProfile({
+        ...data,
+        is_guest: Boolean(wasGuest || session?.user?.is_anonymous),
+      });
+      saveGuestProfileSnapshot(merged);
+      return normalizeProfile(merged);
     }
   } catch (err) {
     console.warn('[profile] Supabase update fallback:', err.message);

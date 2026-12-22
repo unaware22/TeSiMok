@@ -8,7 +8,16 @@
  * - Lightweight client-side action rate limiting
  */
 
-const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/heic',
+  'image/heif',
+]);
 const SAFE_RASTER_DATA_URI = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
 
@@ -114,19 +123,24 @@ export function sanitizeProfilePatch(patch = {}) {
  * Inspect file MIME allowlist, size limit, AND magic bytes (header signature)
  * to block spoofed SVG/HTML/script files masquerading as images.
  */
-export async function validateAvatarFile(file, maxBytes = 5 * 1024 * 1024) {
+export async function validateAvatarFile(file, maxBytes = 12 * 1024 * 1024) {
   if (!file || !(file instanceof Blob)) {
     throw new Error('Pilih file gambar yang valid (JPG, PNG, atau WebP).');
   }
-  if (!ALLOWED_IMAGE_MIMES.has(file.type)) {
+  const mime = String(file.type || '').toLowerCase().trim();
+  if (mime === 'image/svg+xml' || mime.startsWith('text/') || (mime && !ALLOWED_IMAGE_MIMES.has(mime))) {
     throw new Error('Format harus JPG, PNG, atau WebP (SVG/HTML tidak diizinkan).');
   }
   if (file.size <= 0 || file.size > maxBytes) {
-    throw new Error('Ukuran gambar maksimal 5 MB.');
+    throw new Error('Ukuran gambar maksimal 12 MB.');
   }
 
-  const headerBuf = await file.slice(0, 12).arrayBuffer();
+  const headerBuf = await file.slice(0, 64).arrayBuffer();
   const b = new Uint8Array(headerBuf);
+  const headText = new TextDecoder('ascii', { fatal: false }).decode(b).toLowerCase();
+  if (headText.includes('<svg') || headText.includes('<html') || headText.includes('<script') || headText.includes('<!doctype')) {
+    throw new Error('File SVG/HTML tidak diizinkan untuk foto profil.');
+  }
 
   const isJpeg = b.length >= 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF;
   const isPng = b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47
@@ -134,8 +148,11 @@ export async function validateAvatarFile(file, maxBytes = 5 * 1024 * 1024) {
   const isWebp = b.length >= 12
     && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
     && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+  const isGif = b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38;
+  // ISO BMFF container (HEIC / HEIF / AVIF): bytes 4..7 == 'ftyp'
+  const isIsoBmff = b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70;
 
-  if (!isJpeg && !isPng && !isWebp) {
+  if (!isJpeg && !isPng && !isWebp && !isGif && !isIsoBmff) {
     throw new Error('Isi file bukan gambar JPG, PNG, atau WebP yang valid.');
   }
   return true;

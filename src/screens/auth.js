@@ -84,13 +84,15 @@ export function AuthScreen() {
           // Sync profile & carry-over stats in background so Guest login opens Home immediately!
           void (async () => {
             try {
+              const upsertPayload = {
+                id: user.id,
+                display_name: guestName,
+                avatar_emoji: guestAvatar,
+              };
+              if (guestAvatarUrl) upsertPayload.avatar_url = guestAvatarUrl;
               await supabase
                 .from('profiles')
-                .upsert({
-                  id: user.id,
-                  display_name: guestName,
-                  avatar_emoji: guestAvatar,
-                }, { onConflict: 'id' });
+                .upsert(upsertPayload, { onConflict: 'id' });
 
               if ((restoredStats.survival_best_score || 0) > 0 || (restoredStats.rank_stars || 0) > 0) {
                 await supabase.rpc('sync_guest_identity', {

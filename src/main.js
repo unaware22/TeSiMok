@@ -47,13 +47,13 @@ async function ensureHealthyGuestSession() {
   if (!profile) return;
 
   const isGuest = Boolean(
-    profile.is_guest
+    !user?.email
+    || profile.is_guest
     || user?.is_anonymous
     || user?.is_guest
     || String(user?.id || '').startsWith('guest-')
     || String(profile.display_name || '').startsWith('Guest#'),
   );
-  if (!isGuest) return;
 
   let session = null;
   try {
@@ -62,6 +62,24 @@ async function ensureHealthyGuestSession() {
       new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
     ]);
   } catch {}
+
+  // If a registered email/Gmail user has a dead cached session, try refreshing once;
+  // if still dead, clear zombie cache so they don't hit NOT_AUTHENTICATED on Ranked/Leaderboard!
+  if (!isGuest) {
+    if (!session?.user) {
+      try {
+        const refreshed = await Promise.race([
+          supabase.auth.refreshSession(),
+          new Promise((resolve) => setTimeout(() => resolve({ data: { session: null } }), 3000)),
+        ]);
+        if (refreshed?.data?.session?.user) return;
+      } catch {}
+      clearSession();
+      router.resetHistory();
+      router.navigate('auth', {}, { replace: true });
+    }
+    return;
+  }
 
   const needsUpgrade = !session?.user || String(user?.id || '').startsWith('guest-');
   if (!needsUpgrade) return;

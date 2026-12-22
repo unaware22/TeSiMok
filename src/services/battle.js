@@ -25,31 +25,95 @@ import { getState, setState, applyProfile } from '../state/store.js';
 // Matchmaking
 // ============================================================
 
-/**
- * Ensure the active player (including Guest#NNNNN) has a valid Supabase Auth session
- * and a `profiles` row before entering the real-time 1v1 matchmaking queue.
- */
-export async function ensureRankedSession() {
-  let session = null;
-  try {
-    session = await Promise.race([
-      getSession(),
-      new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
-    ]);
-  } catch {}
-
-  const { user, profile } = getState();
-  const isGuest = Boolean(
-    profile?.is_guest
+function isGuestUserState(user, profile) {
+  return Boolean(
+    !user?.email
+    || profile?.is_guest
     || user?.is_anonymous
     || user?.is_guest
     || String(user?.id || '').startsWith('guest-')
     || String(profile?.display_name || '').startsWith('Guest#'),
   );
+}
 
-  // Already have a real Supabase JWT session
+async function upgradeGuestAnonymousSession(profile) {
+  const guest = getOrCreateGuestIdentity();
+  const guestName = (profile?.display_name && profile.display_name !== 'Pemain')
+    ? profile.display_name
+    : guest.display_name;
+  const guestAvatar = profile?.avatar_emoji || guest.avatar_emoji;
+
+  const res = await Promise.race([
+    signInAnonymouslyAsGuest(guestName, guestAvatar),
+    new Promise((resolve) => setTimeout(() => resolve({ data: null, error: new Error('Koneksi antrean timeout') }), 6000)),
+  ]);
+
+  if (res?.error || !res?.data?.user?.id) {
+    throw new Error(res?.error?.message || 'Gagal membuat sesi Guest di server');
+  }
+
+  const upgradedUser = res.data.user;
+  const upgradedProfile = updateLocalProfile({
+    ...(profile || {}),
+    id: upgradedUser.id,
+    display_name: guestName,
+    avatar_emoji: guestAvatar,
+    is_guest: true,
+  });
+  saveGuestProfileSnapshot(upgradedProfile);
+  setState({ user: upgradedUser, profile: upgradedProfile, ready: true });
+  applyProfile(upgradedProfile);
+
+  try {
+    await Promise.race([
+      supabase
+        .from('profiles')
+        .upsert({
+          id: upgradedUser.id,
+          display_name: guestName,
+          avatar_emoji: guestAvatar,
+        }, { onConflict: 'id', ignoreDuplicates: true }),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch {}
+
+  return upgradedUser.id;
+}
+
+/**
+ * Ensure the active player (Guest OR Registered Gmail/Email) has a live, non-expired
+ * Supabase Auth JWT and a `profiles` row before entering the real-time 1v1 matchmaking queue.
+ */
+export async function ensureRankedSession(forceReauth = false) {
+  const { user, profile } = getState();
+  const isGuest = isGuestUserState(user, profile);
+
+  let session = null;
+  if (!forceReauth) {
+    try {
+      session = await Promise.race([
+        getSession(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+      ]);
+    } catch {}
+  }
+
+  // If JWT is missing, forced, or expiring within 30s, try refreshing the Supabase session first
+  const isExpiring = Boolean(session?.expires_at && (session.expires_at * 1000) < (Date.now() + 30_000));
+  if (!session?.access_token || isExpiring || forceReauth) {
+    try {
+      const refreshed = await Promise.race([
+        supabase.auth.refreshSession(),
+        new Promise((resolve) => setTimeout(() => resolve({ data: { session: null } }), 3500)),
+      ]);
+      if (refreshed?.data?.session?.user?.id) {
+        session = refreshed.data.session;
+      }
+    } catch {}
+  }
+
+  // Have a live Supabase JWT session -> ensure profile row exists
   if (session?.user?.id) {
-    // Ensure profile row exists so `JOIN profiles` in find_or_create_battle always matches this player
     try {
       await Promise.race([
         supabase
@@ -67,62 +131,36 @@ export async function ensureRankedSession() {
 
   // Guest without an active Supabase session -> upgrade silently via Anonymous Auth
   if (isGuest) {
-    const guest = getOrCreateGuestIdentity();
-    const guestName = profile?.display_name || guest.display_name;
-    const guestAvatar = profile?.avatar_emoji || guest.avatar_emoji;
-    const res = await Promise.race([
-      signInAnonymouslyAsGuest(guestName, guestAvatar),
-      new Promise((resolve) => setTimeout(() => resolve({ data: null, error: new Error('Koneksi antrean timeout') }), 6000)),
-    ]);
-
-    if (res?.error || !res?.data?.user?.id) {
-      throw new Error(res?.error?.message || 'Gagal membuat sesi Guest di server');
-    }
-
-    const upgradedUser = res.data.user;
-    const upgradedProfile = updateLocalProfile({
-      ...(profile || {}),
-      id: upgradedUser.id,
-      display_name: guestName,
-      avatar_emoji: guestAvatar,
-      is_guest: true,
-    });
-    saveGuestProfileSnapshot(upgradedProfile);
-    setState({ user: upgradedUser, profile: upgradedProfile, ready: true });
-    applyProfile(upgradedProfile);
-
-    try {
-      await Promise.race([
-        supabase
-          .from('profiles')
-          .upsert({
-            id: upgradedUser.id,
-            display_name: guestName,
-            avatar_emoji: guestAvatar,
-          }, { onConflict: 'id', ignoreDuplicates: true }),
-        new Promise((resolve) => setTimeout(resolve, 2500)),
-      ]);
-    } catch {}
-
-    return upgradedUser.id;
+    return upgradeGuestAnonymousSession(profile);
   }
 
-  throw new Error('NOT_AUTHENTICATED');
+  // Registered Gmail/Email account with expired/missing Supabase token
+  throw new Error('SESSION_EXPIRED');
 }
 
 /**
  * Enter the ranked queue. Returns { battleId, role, matched, userId }.
- * Automatically heals guest sessions and cleans up stale resumed rooms.
+ * Automatically heals guest sessions, refreshes expired tokens, and cleans up stale resumed rooms.
  */
 export async function joinQueue() {
-  const userId = await ensureRankedSession();
+  let userId = await ensureRankedSession(false);
 
   const callFind = () => Promise.race([
     rpc('find_or_create_battle'),
     new Promise((_, reject) => setTimeout(() => reject(new Error('Antrean server timeout, coba lagi')), 8000)),
   ]);
 
-  let data = await callFind();
+  let data;
+  try {
+    data = await callFind();
+  } catch (err) {
+    const msg = String(err?.message || '').toLowerCase();
+    const isAuthErr = msg.includes('not_authenticated') || msg.includes('masuk dulu') || msg.includes('jwt') || msg.includes('sesi');
+    if (!isAuthErr) throw err;
+    // Server rejected token -> force refresh or recreate Guest anonymous session and retry once!
+    userId = await ensureRankedSession(true);
+    data = await callFind();
+  }
 
   // Handle stale or already-matched 'resumed' battles cleanly
   if (data?.role === 'resumed' && data?.battle_id) {

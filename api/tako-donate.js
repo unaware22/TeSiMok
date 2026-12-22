@@ -174,12 +174,12 @@ export default async function handler(req, res) {
       const sbHeaders = {
         apikey: serviceRoleKey,
         'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates',
+        Prefer: 'return=minimal',
       };
       if (!serviceRoleKey.startsWith('sb_secret_')) {
         sbHeaders.Authorization = `Bearer ${serviceRoleKey}`;
       }
-      await fetch(`${supabaseUrl}/rest/v1/tako_pending_donations`, {
+      const pInsert = await fetch(`${supabaseUrl}/rest/v1/tako_pending_donations`, {
         method: 'POST',
         headers: sbHeaders,
         body: JSON.stringify({
@@ -195,7 +195,11 @@ export default async function handler(req, res) {
           power_ups: powerUps,
           status: 'pending',
         }),
-      }).catch(() => {});
+      }).catch(() => null);
+      if (pInsert && !pInsert.ok) {
+        const errTxt = await pInsert.text().catch(() => '');
+        console.error('[tako-donate] pending insert failed:', pInsert.status, errTxt);
+      }
     }
 
     return res.status(200).json({

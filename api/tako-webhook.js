@@ -30,6 +30,13 @@ export const config = {
 
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
+    // Handle Vercel Node.js runtimes where req.body may already be read/parsed before handler executes
+    if (req.readableEnded) {
+      if (typeof req.body === 'string') return resolve(req.body);
+      if (Buffer.isBuffer(req.body)) return resolve(req.body.toString('utf8'));
+      if (req.body && typeof req.body === 'object') return resolve(JSON.stringify(req.body));
+      return resolve('');
+    }
     const chunks = [];
     let total = 0;
     req.on('data', (chunk) => {
@@ -42,7 +49,14 @@ function readRawBody(req) {
       }
       chunks.push(buf);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw && req.body) {
+        if (typeof req.body === 'string') return resolve(req.body);
+        if (typeof req.body === 'object') return resolve(JSON.stringify(req.body));
+      }
+      resolve(raw);
+    });
     req.on('error', reject);
   });
 }
@@ -183,31 +197,46 @@ export default async function handler(req, res) {
   const message = String(pending?.message || giftDetails?.message || '').slice(0, 140);
   const powerUps = derivePowerUps(amountIdr, pending?.power_ups || [], giftDetails);
 
-  // 3. Insert verified donation into `public.donations` (idempotent on `tako_payment_id`)
-  const insertRes = await fetch(`${supabaseUrl}/rest/v1/donations?on_conflict=tako_payment_id`, {
-    method: 'POST',
-    headers: {
-      ...sbHeaders,
-      Prefer: 'resolution=ignore-duplicates,return=minimal',
-    },
-    body: JSON.stringify({
-      user_id: pending?.user_id || null,
-      donor_name: donorName,
-      donor_avatar_url: pending?.donor_avatar_url || null,
-      donor_avatar_emoji: pending?.donor_avatar_emoji || 'preset:shades',
-      muani_count: muaniCount,
-      amount_idr: amountIdr,
-      message,
-      power_ups: powerUps,
-      tako_payment_id: paymentId || giftId,
-      tako_gift_id: giftId,
-    }),
-  });
+  // 3. Insert verified donation into `public.donations` (avoid `?on_conflict=` on partial unique index -> prevents Postgres 42P10!)
+  const dedupKey = paymentId || giftId;
+  let alreadyExists = false;
+  try {
+    const checkRes = await fetch(
+      `${supabaseUrl}/rest/v1/donations?tako_payment_id=eq.${encodeURIComponent(dedupKey)}&select=id&limit=1`,
+      { headers: sbHeaders },
+    );
+    if (checkRes.ok) {
+      const rows = await checkRes.json().catch(() => []);
+      if (Array.isArray(rows) && rows.length > 0) alreadyExists = true;
+    }
+  } catch {}
 
-  if (!insertRes.ok) {
-    const errText = await insertRes.text().catch(() => '');
-    console.error('[tako-webhook] Supabase insert failed:', insertRes.status, errText);
-    return res.status(500).json({ error: 'Failed to record verified donation' });
+  if (!alreadyExists) {
+    const insertRes = await fetch(`${supabaseUrl}/rest/v1/donations`, {
+      method: 'POST',
+      headers: {
+        ...sbHeaders,
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        user_id: pending?.user_id || null,
+        donor_name: donorName,
+        donor_avatar_url: pending?.donor_avatar_url || null,
+        donor_avatar_emoji: pending?.donor_avatar_emoji || 'preset:shades',
+        muani_count: muaniCount,
+        amount_idr: amountIdr,
+        message,
+        power_ups: powerUps,
+        tako_payment_id: dedupKey,
+        tako_gift_id: giftId,
+      }),
+    });
+
+    if (!insertRes.ok && insertRes.status !== 409) {
+      const errText = await insertRes.text().catch(() => '');
+      console.error('[tako-webhook] Supabase insert failed:', insertRes.status, errText);
+      return res.status(500).json({ error: 'Failed to record verified donation' });
+    }
   }
 
   // 4. Mark pending row as paid

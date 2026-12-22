@@ -32,7 +32,8 @@ import {
   MATCH_POLL_INTERVAL_MS,
 } from '../config/game.js';
 import { formatNumber } from '../lib/format.js';
-import { getState, applyProfile } from '../state/store.js';
+import { getState, applyProfile, clearSession } from '../state/store.js';
+import * as router from '../state/router.js';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
@@ -334,6 +335,14 @@ export function RankedScreen() {
       }
     } catch (err) {
       console.warn('[ranked] matchmaking queue info:', err.message);
+      if (String(err?.message || '').includes('SESSION_EXPIRED')) {
+        cleanupRealtime();
+        toast('Sesi login kamu habis, silakan masuk ulang', 'bad', 3500);
+        clearSession();
+        router.resetHistory();
+        router.navigate('auth', {}, { replace: true });
+        return;
+      }
       if (match.allowWarmupBot) {
         // Match #1 & #2 warm-up fallback when queue RPC is unavailable
         match.botTimer = setTimeout(() => {
@@ -345,7 +354,7 @@ export function RankedScreen() {
         // Match #3+: inform player clearly and offer instant retry or bot match instead of infinite hang
         const statusEl = document.getElementById('search-status-note');
         if (statusEl) {
-          statusEl.textContent = `Antrean server sibuk (${err.message || 'koneksi lambat'}). Kamu bisa coba lagi atau langsung lawan bot latihan.`;
+          statusEl.textContent = `Gagal terhubung ke antrean (${err.message || 'koneksi lambat'}). Kamu bisa coba lagi atau lawan bot latihan.`;
         }
         const botSlot = document.getElementById('search-bot-option');
         if (botSlot) botSlot.classList.remove('hidden');

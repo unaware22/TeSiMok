@@ -18,6 +18,7 @@ import {
   fetchDonationLeaderboard,
   fetchRecentDonations,
   createTakoDonation,
+  syncPendingTakoDonations,
   watchDonations,
 } from '../services/donation.js';
 import { MUANI_PRICE_IDR, MUANI_PRESETS, TAKO_URL } from '../config/game.js';
@@ -80,17 +81,73 @@ export function DonationScreen() {
   let leaderboard = [];
   let recent = [];
 
+  let pendingPollId = null;
+  let activePaymentId = '';
+
   render();
   loadData();
+  // Immediately check if any pending Tako.id donations just completed payment
+  syncPendingTakoDonations().then((r) => {
+    if (isMounted && r?.synced > 0) loadData();
+  });
 
   // Live Realtime update when Tako.id webhook confirms a new paid donation
   const unsubDonations = watchDonations(() => {
     if (!isMounted) return;
+    stopPendingPoll();
     loadData();
     sfx.starGain(true);
     triggerConfetti();
     toast('Donasi baru masuk!', 'ok', 2800);
   });
+
+  function stopPendingPoll() {
+    if (pendingPollId) {
+      clearInterval(pendingPollId);
+      pendingPollId = null;
+    }
+    activePaymentId = '';
+  }
+
+  function startPendingPoll(paymentId = '') {
+    stopPendingPoll();
+    activePaymentId = paymentId;
+    let tries = 0;
+    const checkNow = async () => {
+      if (!isMounted) {
+        stopPendingPoll();
+        return;
+      }
+      tries += 1;
+      const r = await syncPendingTakoDonations(activePaymentId);
+      if (!isMounted) return;
+      if (r?.synced > 0) {
+        stopPendingPoll();
+        await loadData();
+        sfx.starGain(true);
+        triggerConfetti();
+        toast('Donasi terkonfirmasi!', 'ok', 3000);
+        return;
+      }
+      if (tries >= 30) stopPendingPoll(); // stop after ~2.5 min
+    };
+    pendingPollId = setInterval(checkNow, 5000);
+  }
+
+  const handleTabReturn = () => {
+    if (document.visibilityState === 'visible' && isMounted) {
+      syncPendingTakoDonations(activePaymentId).then((r) => {
+        if (isMounted && r?.synced > 0) {
+          stopPendingPoll();
+          loadData();
+          sfx.starGain(true);
+          triggerConfetti();
+          toast('Donasi terkonfirmasi!', 'ok', 3000);
+        }
+      });
+    }
+  };
+  document.addEventListener('visibilitychange', handleTabReturn);
 
   async function loadData() {
     try {
@@ -497,6 +554,7 @@ export function DonationScreen() {
       if (res?.configured && res?.paymentUrl && res.paymentUrl !== TAKO_URL) {
         const safePayUrl = sanitizeExternalUrl(res.paymentUrl, ['tako.id']) || TAKO_URL;
         openPaymentUrl(safePayUrl);
+        if (res.paymentId) startPendingPoll(res.paymentId);
         toast('Halaman pembayaran dibuka', 'ok', 2800);
         messageText = '';
         selectedPowerUps.clear();
@@ -518,6 +576,8 @@ export function DonationScreen() {
 
   return () => {
     isMounted = false;
+    stopPendingPoll();
+    document.removeEventListener('visibilitychange', handleTabReturn);
     unsubDonations?.();
   };
 }

@@ -217,6 +217,29 @@ export async function createTakoDonation({
   }
 }
 
+/**
+ * Ask `/api/tako-sync` to verify pending Tako.id transactions server-side
+ * and immediately promote paid donations into Supabase `public.donations`.
+ */
+export async function syncPendingTakoDonations(paymentId = '') {
+  try {
+    const res = await Promise.race([
+      fetch('/api/tako-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(paymentId ? { paymentId } : {}),
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
+    ]);
+    if (!res.ok) return { synced: 0 };
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) return { synced: 0 };
+    return await res.json();
+  } catch {
+    return { synced: 0 };
+  }
+}
+
 /** Subscribe to live verified donations so paid Tako.id transactions appear instantly. */
 export function watchDonations(onNewDonation) {
   try {

@@ -92,7 +92,7 @@ function showSplash() {
   app.innerHTML = `
     <div class="splash">
       <div class="spinner"></div>
-      <p class="t-body">Memuat TeSiMok</p>
+      <p class="t-body">Memuat Tesimok</p>
     </div>`;
 }
 

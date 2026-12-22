@@ -123,6 +123,15 @@ export async function recordBattleResult({
   try {
     const { data: { user } } = await supabase.auth.getUser();
     if (user?.id) {
+      // Ensure profile row exists first (especially for newly created anonymous Guests)
+      await supabase
+        .from('profiles')
+        .upsert({
+          id: user.id,
+          display_name: localRes.profile?.display_name || 'Pemain',
+          avatar_emoji: localRes.profile?.avatar_emoji || 'preset:shades',
+        }, { onConflict: 'id', ignoreDuplicates: true });
+
       let synced = false;
       try {
         await rpc('record_ranked_match_result', {

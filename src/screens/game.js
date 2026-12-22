@@ -26,7 +26,7 @@ import {
 const LETTERS = ['A', 'B', 'C', 'D'];
 
 export function GameScreen({ mode = 'all' } = {}) {
-  const validMode = ['all', 'zoom_sticker', 'censored_text', 'video_audio'].includes(mode) ? mode : 'all';
+  const validMode = ['all', 'zoom_sticker', 'censored_text', 'video_censored_text', 'video_audio'].includes(mode) ? mode : 'all';
 
   const run = {
     mode: validMode,
@@ -229,49 +229,76 @@ export function GameScreen({ mode = 'all' } = {}) {
   }
 
   // ------------------------------------------------------------
-  // 2. Tebak Teks Sensor -> Full multi-box censor -> Benar/Salah langsung buka foto asli
+  // 2 & 4. Tebak Teks Sensor (Stiker Foto maupun Stiker Video Bergerak Tanpa Suara)
+  //        -> Full multi-box censor -> Benar/Salah langsung buka teks asli
   // ------------------------------------------------------------
   function renderCensoredText(q, stageHost, optsHost) {
     const knownBoxes = resolveKnownCensorBoxes(q);
-    const imgUrl = q.full_image_url || q.blank_image_url || q.imageUrl;
-    const isExternal = typeof imgUrl === 'string' && imgUrl.startsWith('https://');
+    const isSilentVideo = Boolean(q.video_url) && q.sticker_type !== 'video_audio';
 
-    const imgEl = el('img', {
-      class: 'censor-frame__img',
-      id: 'censor-img',
-      src: imgUrl,
-      alt: 'Stiker',
-      draggable: 'false',
-      crossorigin: isExternal ? 'anonymous' : undefined,
-      style: knownBoxes ? undefined : { visibility: 'hidden' },
-    });
+    let mediaEl;
+    if (isSilentVideo) {
+      mediaEl = el('video', {
+        class: 'censor-frame__img censor-frame__video',
+        id: 'censor-img',
+        src: q.video_url,
+        poster: q.poster_url || undefined,
+        autoplay: true,
+        loop: true,
+        muted: true,
+        playsinline: true,
+        preload: 'auto',
+      });
+      mediaEl.muted = true;
+      mediaEl.defaultMuted = true;
+      mediaEl.playsInline = true;
+      mediaEl.loop = true;
+    } else {
+      const imgUrl = q.full_image_url || q.blank_image_url || q.imageUrl;
+      const isExternal = typeof imgUrl === 'string' && imgUrl.startsWith('https://');
+      mediaEl = el('img', {
+        class: 'censor-frame__img',
+        id: 'censor-img',
+        src: imgUrl,
+        alt: 'Stiker',
+        draggable: 'false',
+        crossorigin: isExternal ? 'anonymous' : undefined,
+        style: knownBoxes ? undefined : { visibility: 'hidden' },
+      });
+    }
 
-    const frame = el('div', { class: 'censor-frame', id: 'censor-frame' }, imgEl);
+    const frame = el('div', { class: 'censor-frame', id: 'censor-frame' }, mediaEl);
 
     if (knownBoxes) {
       // Mount exact verified full-coverage boxes immediately (zero uncensored flash)
       mountCensorBoxes(frame, knownBoxes);
-    } else {
+    } else if (!isSilentVideo) {
       // Auto-detect text regions on newly uploaded external stickers before revealing image
       const runDetect = () => {
-        const boxes = detectMemeTextBoxes(imgEl);
+        const boxes = detectMemeTextBoxes(mediaEl);
         mountCensorBoxes(frame, boxes);
-        imgEl.style.visibility = 'visible';
+        mediaEl.style.visibility = 'visible';
       };
-      if (imgEl.complete && imgEl.naturalWidth > 0) {
+      if (mediaEl.complete && mediaEl.naturalWidth > 0) {
         runDetect();
       } else {
-        imgEl.addEventListener('load', runDetect, { once: true });
-        imgEl.addEventListener('error', () => {
+        mediaEl.addEventListener('load', runDetect, { once: true });
+        mediaEl.addEventListener('error', () => {
           mountCensorBoxes(frame, [{ top: 64, left: 0, width: 100, height: 36 }]);
-          imgEl.style.visibility = 'visible';
+          mediaEl.style.visibility = 'visible';
         }, { once: true });
       }
+    } else {
+      mountCensorBoxes(frame, [{ top: 72, left: 0, width: 100, height: 28 }]);
     }
 
     stageHost.replaceChildren(
       el('div', { class: 'sticker-stage', id: 'active-stage-card' }, frame),
     );
+
+    if (isSilentVideo) {
+      mediaEl.play().catch(() => {});
+    }
 
     const correctLower = formatOptionText(q.correct_answer).toLowerCase();
     optsHost.replaceChildren(
@@ -293,20 +320,20 @@ export function GameScreen({ mode = 'all' } = {}) {
   }
 
   function revealOriginalUncensored(q) {
-    const img = document.getElementById('censor-img');
+    const media = document.getElementById('censor-img');
     const frame = document.getElementById('censor-frame');
 
     if (frame) {
       frame.querySelectorAll('.censor-box').forEach((b) => b.classList.add('censor-box--hidden'));
     }
-    if (img) {
-      img.style.visibility = 'visible';
-      if (q.full_image_url && img.getAttribute('src') !== q.full_image_url) {
-        img.src = q.full_image_url;
+    if (media) {
+      media.style.visibility = 'visible';
+      if (media.tagName === 'IMG' && q.full_image_url && media.getAttribute('src') !== q.full_image_url) {
+        media.src = q.full_image_url;
       }
-      img.classList.remove('censor-frame__img--revealed');
-      void img.offsetWidth;
-      img.classList.add('censor-frame__img--revealed');
+      media.classList.remove('censor-frame__img--revealed');
+      void media.offsetWidth;
+      media.classList.add('censor-frame__img--revealed');
     }
   }
 

@@ -99,6 +99,23 @@ export const RAW_QUESTION_BANK = [
   { file: 'jomok32', answer: 'Ngab Owi', options: ['Ngab Owi', 'Mas Amba', 'Mas Rusdi', 'Ambatron'] },
   { file: 'jomok33', answer: 'Amba Remaja', options: ['Amba Remaja', 'Mas Rusdi', 'Mas Fuad Sparta', 'Ngab Owi'] },
   { file: 'jomok34', answer: 'Ambatron', options: ['Ambatron', 'Mas Amba', 'Mas Fuad Sparta', 'Ngab Owi'] },
+  // Batch 2 — 5 Stiker Tanpa Teks (Zoom 1/6)
+  { file: 'jomok35', answer: 'Bang Jepang Israel', options: ['Bang Jepang Israel', 'Bang Jepang Polos', 'Motor Israel', 'Jendral Rusdi II'] },
+  { file: 'jomok36', answer: 'Bang Jepang Polos', options: ['Bang Jepang Polos', 'Bang Jepang Israel', 'Motor Palestina', 'Mas Amba'] },
+  { file: 'jomok37', answer: 'Motor Palestina', options: ['Motor Palestina', 'Motor Israel', 'Bang Jepang Polos', 'Jendral Rusdi II'] },
+  { file: 'jomok38', answer: 'Motor Israel', options: ['Motor Israel', 'Motor Palestina', 'Bang Jepang Israel', 'Ambatron'] },
+  { file: 'jomok39', answer: 'Jendral Rusdi II', options: ['Jendral Rusdi II', 'Mas Rusdi', 'Mas Fuad Sparta', 'Motor Palestina'] },
+  // Batch 2 — 10 Stiker Dengan Teks (Mode Sensor)
+  { file: 'jomok40', answer: 'Ayam Goreng Jumbo Asli Ngawi', options: ['Ayam Goreng Jumbo Asli Ngawi', 'Hytamkann', 'Tahan Tawak Berat', 'Ketawa Karir'] },
+  { file: 'jomok41', answer: 'Hytamkann', options: ['Hytamkann', 'Otak Dipake', 'Aku Serius', 'Yasudahlah'] },
+  { file: 'jomok42', answer: 'Tahan Tawak Berat', options: ['Tahan Tawak Berat', 'Ketawa Karir', 'Tertawa Tapi Terluka', 'Dikira Lucu'] },
+  { file: 'jomok43', answer: 'Aku Serius', options: ['Aku Serius', 'Serius Lu', 'Ya Ya Saya Setuju', 'Yasudahlah'] },
+  { file: 'jomok44', answer: 'Ketawa Karir', options: ['Ketawa Karir', 'Tahan Tawak Berat', 'Alhamdulillah', 'Otak Dipake'] },
+  { file: 'jomok45', answer: 'Yasudahlah', options: ['Yasudahlah', 'Ya Ya Saya Setuju', 'Aku Serius', 'Ada Ada Saja'] },
+  { file: 'jomok46', answer: 'Otak Dipake', options: ['Otak Dipake', 'Berotak Kontol', 'Serius Lu', 'Hytamkann'] },
+  { file: 'jomok47', answer: 'Ya Ya Saya Setuju', options: ['Ya Ya Saya Setuju', 'Yasudahlah', 'Alhamdulillah', 'Aku Serius'] },
+  { file: 'jomok48', answer: 'Alhamdulillah', options: ['Alhamdulillah', 'Ketawa Karir', 'Tahan Tawak Berat', 'Hytamkann'] },
+  { file: 'jomok49', answer: 'Serius Lu', options: ['Serius Lu', 'Aku Serius', 'Otak Dipake', 'Dikira Lucu'] },
 ];
 
 // Strictly separate textless stickers (Zoom 1/6 ONLY) from text stickers (Censored Text ONLY)
@@ -122,23 +139,108 @@ export const DEFAULT_QUESTIONS = RAW_QUESTION_BANK.map((item, idx) => {
   };
 });
 
-// Special Animated Video + Audio Stickers (ONLY real moving video stickers with original sound!)
-export const DEFAULT_VIDEO_AUDIO_QUESTIONS = [
-  {
-    id: 'va-kita-hitamkan',
+// Special Animated Video + Audio Stickers (9 real moving video stickers with original sound!)
+const RAW_VIDEO_STICKERS = [
+  { slug: 'kita-hitamkan',   title: 'Kita Hitamkan',       duration: '0:05' },
+  { slug: 'video-sticker-2', title: 'Sound Penagih Hutang', duration: '0:12' },
+  { slug: 'video-sticker-3', title: 'Ngobrol Sianjas',     duration: '0:10' },
+  { slug: 'video-sticker-4', title: 'Teriak Lampu Neon',   duration: '0:06' },
+  { slug: 'video-sticker-5', title: 'Kaget Melotot',       duration: '0:06' },
+  { slug: 'video-sticker-6', title: 'Gacor Kang',          duration: '0:06' },
+  { slug: 'video-sticker-7', title: 'Jomok Teriak',        duration: '0:05' },
+  { slug: 'video-sticker-8', title: 'DJ Mas Amba',         duration: '0:08' },
+  { slug: 'video-sticker-9', title: 'Hahahahha',           duration: '0:05' },
+];
+
+export const DEFAULT_VIDEO_AUDIO_QUESTIONS = RAW_VIDEO_STICKERS.map((item, idx) => {
+  const others = RAW_VIDEO_STICKERS.filter((_, j) => j !== idx);
+  // Pick 3 distinct real video-sticker MP3 clips as authentic distractors
+  const distractors = [
+    others[(idx * 2) % others.length],
+    others[(idx * 2 + 3) % others.length],
+    others[(idx * 2 + 5) % others.length],
+  ];
+  return {
+    id: `va-${item.slug}`,
     sticker_type: 'video_audio',
-    title: 'Kita Hitamkan',
-    poster_url: '/video-stickers/kita-hitamkan.webp',
-    video_url: '/video-stickers/kita-hitamkan.mp4',
-    correct_answer: 'Kita Hitamkan',
-    audio_url: null, // uses the built-in original audio track directly from kita-hitamkan.mp4 on reveal
+    title: item.title,
+    poster_url: `/video-stickers/${item.slug}.webp`,
+    video_url: `/video-stickers/${item.slug}.mp4`,
+    correct_answer: item.title,
+    audio_url: null, // uses built-in original audio track directly from the .mp4 on reveal
     audio_options: [
-      { id: 'kh-1', label: 'Kita Hitamkan', duration: '0:05', audioUrl: '/video-stickers/kita-hitamkan.mp3', isCorrect: true },
-      { id: 'kh-2', label: 'Sirine Polisi', duration: '0:02', audioUrl: 'synth:siren_polisi', isCorrect: false },
-      { id: 'kh-3', label: 'Beat Phonk Sigma', duration: '0:02', audioUrl: 'synth:sigma_phonk', isCorrect: false },
-      { id: 'kh-4', label: 'Alarm Kaget', duration: '0:02', audioUrl: 'synth:alarm_kaget', isCorrect: false },
+      {
+        id: `${item.slug}-ok`,
+        label: item.title,
+        duration: item.duration,
+        audioUrl: `/video-stickers/${item.slug}.mp3`,
+        isCorrect: true,
+      },
+      ...distractors.map((d, dIdx) => ({
+        id: `${item.slug}-d${dIdx + 1}`,
+        label: d.title,
+        duration: d.duration,
+        audioUrl: `/video-stickers/${d.slug}.mp3`,
+        isCorrect: false,
+      })),
     ],
     category: 'video_audio',
+  };
+});
+
+// Type 4: Silent Moving Video Stickers with Censored Text (Video bergerak + teks disensor, tanpa suara)
+export const DEFAULT_VIDEO_TEXT_QUESTIONS = [
+  {
+    id: 'vt-1',
+    sticker_type: 'video_censored_text',
+    has_text: true,
+    has_audio: false,
+    video_url: '/video-text-stickers/vt-1.mp4',
+    poster_url: '/video-text-stickers/vt-1.webp',
+    full_image_url: '/video-text-stickers/vt-1.webp',
+    censor_boxes: [{ top: 82, left: 3, width: 95, height: 15 }],
+    correct_answer: 'Kiw Kiw Ceweee',
+    options: ['Kiw Kiw Ceweee', 'Lu Pikir Keren Gitu Ha', 'Tertangkap Kau Suki', 'Cemas'],
+    category: 'video_censored_text',
+  },
+  {
+    id: 'vt-2',
+    sticker_type: 'video_censored_text',
+    has_text: true,
+    has_audio: false,
+    video_url: '/video-text-stickers/vt-2.mp4',
+    poster_url: '/video-text-stickers/vt-2.webp',
+    full_image_url: '/video-text-stickers/vt-2.webp',
+    censor_boxes: [{ top: 68, left: 0, width: 100, height: 32 }],
+    correct_answer: 'Lu Pikir Keren Gitu Ha',
+    options: ['Lu Pikir Keren Gitu Ha', 'Kiw Kiw Ceweee', 'Banyak Omong Lu Suki', 'Dikira Lucu'],
+    category: 'video_censored_text',
+  },
+  {
+    id: 'vt-3',
+    sticker_type: 'video_censored_text',
+    has_text: true,
+    has_audio: false,
+    video_url: '/video-text-stickers/vt-3.mp4',
+    poster_url: '/video-text-stickers/vt-3.webp',
+    full_image_url: '/video-text-stickers/vt-3.webp',
+    censor_boxes: [{ top: 4, left: 1, width: 98, height: 32 }],
+    correct_answer: 'Tertangkap Kau Suki',
+    options: ['Tertangkap Kau Suki', 'Aku Bilangin Ke Polisi', 'Duh Ketahuan', 'Cemas'],
+    category: 'video_censored_text',
+  },
+  {
+    id: 'vt-4',
+    sticker_type: 'video_censored_text',
+    has_text: true,
+    has_audio: false,
+    video_url: '/video-text-stickers/vt-4.mp4',
+    poster_url: '/video-text-stickers/vt-4.webp',
+    full_image_url: '/video-text-stickers/vt-4.webp',
+    censor_boxes: [{ top: 77, left: 12, width: 77, height: 21 }],
+    correct_answer: 'Cemas',
+    options: ['Cemas', 'Duh Ketahuan', 'Aku Serius', 'Kiw Kiw Ceweee'],
+    category: 'video_censored_text',
   },
 ];
 

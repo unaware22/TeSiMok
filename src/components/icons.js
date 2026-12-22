@@ -155,6 +155,21 @@ export function IconGoogle({ size = 16 } = {}) {
   ]);
 }
 
+export function IconInstagram({ size = 18, color = 'currentColor' } = {}) {
+  return createSvg(size, size, '0 0 24 24', [
+    { tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '18', rx: '5', stroke: color, 'stroke-width': '1.7' } },
+    { tag: 'circle', attrs: { cx: '12', cy: '12', r: '4', stroke: color, 'stroke-width': '1.7' } },
+    { tag: 'circle', attrs: { cx: '17.3', cy: '6.7', r: '1.1', fill: color } },
+  ]);
+}
+
+export function IconTikTok({ size = 18, color = 'currentColor' } = {}) {
+  return createSvg(size, size, '0 0 24 24', [
+    { tag: 'path', attrs: { d: 'M14.5 3.5v10.7a3.8 3.8 0 11-3.1-3.73', stroke: color, 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } },
+    { tag: 'path', attrs: { d: 'M14.5 3.5c.6 2.6 2.5 4.4 5 4.7', stroke: color, 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } },
+  ]);
+}
+
 // ============================================================
 // 5 Luxury Vector Rank Emblems (Suki -> King Rongawi)
 // ============================================================

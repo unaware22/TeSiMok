@@ -114,9 +114,9 @@ export function AppShell({ activeId = 'home', profile = null, narrow = false, ch
             onClick: () => router.navigate('home'),
           },
             el('span', { class: 'site-brand__mark' },
-              el('img', { src: '/brand/tesimok-icon.webp', alt: 'TeSiMok' }),
+              el('img', { src: '/brand/tesimok-icon.webp', alt: 'Tesimok' }),
             ),
-            el('span', { class: 'site-brand__name' }, 'TeSiMok'),
+            el('span', { class: 'site-brand__name' }, 'Tesimok'),
           ),
 
           el('nav', { class: 'desktop-nav', 'aria-label': 'Navigasi utama' },

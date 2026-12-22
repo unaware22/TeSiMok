@@ -9,12 +9,14 @@ import { supabase } from './supabase.js';
 import {
   DEFAULT_QUESTIONS,
   DEFAULT_VIDEO_AUDIO_QUESTIONS,
+  DEFAULT_VIDEO_TEXT_QUESTIONS,
 } from './fallback-data.js';
 import { isTextlessSticker, resolveKnownCensorBoxes } from '../lib/text-censor.js';
 
 let zoomPool = null;
 let censoredPool = null;
 let videoPool = null;
+let videoTextPool = null;
 let syncedOnce = false;
 
 const ZOOM_REGIONS_SIXTH = [
@@ -62,6 +64,15 @@ function mergeUniqueByUrl(primaryList, fallbackList) {
 async function ensurePoolsLoaded() {
   const defaultStatic = partitionStaticPools(DEFAULT_QUESTIONS);
   const defaultVideo = DEFAULT_VIDEO_AUDIO_QUESTIONS.map(normaliseVideoQuestion);
+  const defaultVideoText = DEFAULT_VIDEO_TEXT_QUESTIONS.map((q) => ({
+    ...normaliseQuestion(q, DEFAULT_VIDEO_TEXT_QUESTIONS),
+    sticker_type: 'video_censored_text',
+    has_text: true,
+    has_audio: false,
+    video_url: q.video_url,
+    poster_url: q.poster_url || q.full_image_url,
+    censor_boxes: resolveKnownCensorBoxes(q),
+  }));
 
   if (!zoomPool || !censoredPool) {
     zoomPool = defaultStatic.z;
@@ -69,6 +80,9 @@ async function ensurePoolsLoaded() {
   }
   if (!videoPool) {
     videoPool = defaultVideo;
+  }
+  if (!videoTextPool) {
+    videoTextPool = defaultVideoText;
   }
 
   if (syncedOnce) return;
@@ -95,10 +109,26 @@ async function ensurePoolsLoaded() {
           videoPool = mergeUniqueByUrl(dbVideo, defaultVideo);
         }
 
+        // 1b. Silent Moving Video + Censored Text stickers
+        const dbVideoText = res.data
+          .filter((r) => r.sticker_type === 'video_censored_text' && r.video_url)
+          .map((q) => ({
+            ...normaliseQuestion(q, DEFAULT_VIDEO_TEXT_QUESTIONS),
+            sticker_type: 'video_censored_text',
+            has_text: true,
+            has_audio: false,
+            video_url: q.video_url,
+            poster_url: q.poster_url || q.full_image_url,
+            censor_boxes: resolveKnownCensorBoxes(q),
+          }));
+        if (dbVideoText.length > 0) {
+          videoTextPool = mergeUniqueByUrl(dbVideoText, defaultVideoText);
+        }
+
         // 2. Static image stickers: merge DB rows with built-in stickers (DB newest first!)
         //    so adding even 1 single new sticker in Supabase immediately appears in-game.
         const dbStatic = res.data
-          .filter((r) => r.sticker_type !== 'video_audio')
+          .filter((r) => r.sticker_type !== 'video_audio' && r.sticker_type !== 'video_censored_text')
           .map((q) => {
             let fullUrl = q.full_image_url || null;
             if (q.fragment_url) {
@@ -158,18 +188,35 @@ export async function pickSurvivalBatch(mode = 'all', count = 12) {
     });
   }
 
-  if (mode === 'censored_text') {
-    const deck = shuffle([...censoredPool]);
+  if (mode === 'video_censored_text') {
+    const deck = shuffle([...(videoTextPool || [])]);
     return Array.from({ length: count }, (_, idx) => {
       const q = deck[idx % deck.length];
-      return { ...q, sticker_type: 'censored_text' };
+      return { ...q, sticker_type: 'video_censored_text', options: shuffle([...(q.options || [])]) };
     });
   }
 
-  // 'all' — mixes Zoom 1/6 (textless stickers ONLY) & Censored Text (text stickers ONLY),
-  // and weaves in ONLY special real video+audio stickers
+  if (mode === 'censored_text') {
+    const combined = [...censoredPool, ...(videoTextPool || [])];
+    const deck = shuffle(combined);
+    return Array.from({ length: count }, (_, idx) => {
+      const q = deck[idx % deck.length];
+      return {
+        ...q,
+        sticker_type: q.video_url ? 'video_censored_text' : 'censored_text',
+        options: shuffle([...(q.options || [])]),
+      };
+    });
+  }
+
+  // 'all' — mixes all 4 sticker types:
+  //   1. zoom_sticker (textless static)
+  //   2. censored_text (static text)
+  //   3. video_censored_text (silent moving video + censored text)
+  //   4. video_audio (moving video + real audio choices)
   const zDeck = shuffle([...zoomPool]);
   const cDeck = shuffle([...censoredPool]);
+  const vtDeck = shuffle([...(videoTextPool || [])]);
   const realVideos = videoPool.filter((v) => Boolean(v.video_url));
   const vDeck = shuffle([...realVideos]);
   const result = [];
@@ -180,7 +227,14 @@ export async function pickSurvivalBatch(mode = 'all', count = 12) {
     if (slotIdx < count) videoSlots.add(slotIdx);
   }
 
+  const videoTextSlots = new Set();
+  for (let vt = 0; vt < vtDeck.length; vt++) {
+    const slotIdx = 1 + vt * 4;
+    if (slotIdx < count && !videoSlots.has(slotIdx)) videoTextSlots.add(slotIdx);
+  }
+
   let vCursor = 0;
+  let vtCursor = 0;
   let zCursor = 0;
   let cCursor = 0;
   let staticToggle = 0;
@@ -191,6 +245,13 @@ export async function pickSurvivalBatch(mode = 'all', count = 12) {
         ...vq,
         sticker_type: 'video_audio',
         audio_options: shuffle([...(vq.audio_options || [])]),
+      });
+    } else if (videoTextSlots.has(i) && vtCursor < vtDeck.length) {
+      const vtq = vtDeck[vtCursor++];
+      result.push({
+        ...vtq,
+        sticker_type: 'video_censored_text',
+        options: shuffle([...(vtq.options || [])]),
       });
     } else if (staticToggle++ % 2 === 0 && zDeck.length > 0) {
       const q = zDeck[zCursor++ % zDeck.length];

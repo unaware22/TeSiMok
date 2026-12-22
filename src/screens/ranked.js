@@ -583,8 +583,38 @@ export function RankedScreen() {
 
   function applyStickerToBox(q, imgEl, boxEl) {
     if (!q || !imgEl || !boxEl) return;
-    const imgUrl = q.full_image_url || q.blank_image_url || q.imageUrl;
     const knownBoxes = resolveKnownCensorBoxes(q);
+
+    // Clean up any previous silent video sticker inside this duel box
+    boxEl.querySelectorAll('video.duel-frag__video').forEach((v) => {
+      try { v.pause(); } catch {}
+      v.remove();
+    });
+
+    if (q.video_url) {
+      imgEl.style.display = 'none';
+      const v = el('video', {
+        class: 'duel-frag__video',
+        src: q.video_url,
+        poster: q.poster_url || undefined,
+        autoplay: true,
+        loop: true,
+        muted: true,
+        playsinline: true,
+        preload: 'auto',
+      });
+      v.muted = true;
+      v.defaultMuted = true;
+      v.playsInline = true;
+      v.loop = true;
+      boxEl.prepend(v);
+      v.play().catch(() => {});
+      mountCensorBoxes(boxEl, knownBoxes || [{ top: 72, left: 0, width: 100, height: 28 }]);
+      return;
+    }
+
+    imgEl.style.display = '';
+    const imgUrl = q.full_image_url || q.blank_image_url || q.imageUrl;
     imgEl.src = imgUrl;
 
     if (knownBoxes) {

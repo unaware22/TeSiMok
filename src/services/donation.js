@@ -1,79 +1,128 @@
 /**
  * services/donation.js
- * Tako.id Muani Donation service (1 Muani = Rp 5.000).
- * Reads & writes Supabase `donations` table with graceful local fallback
- * so the Donation Leaderboard & Recent Supporters Feed always stay live.
+ * Verified Tako.id Muani Donation service (1 Muani = Rp 5.000).
+ * - Creates real Tako.id gift invoices via `/api/tako-donate` (auto-fills name, amount, & message on Tako.id)
+ * - Reads verified paid donations + Power Ups + latest donor messages from Supabase `donations`
+ * - Subscribes to Supabase Realtime so newly paid donations appear LIVE automatically
  */
 import { supabase, rpc } from './supabase.js';
-import { MUANI_PRICE_IDR } from '../config/game.js';
-import { getLocalDonations, addLocalDonation } from './fallback-data.js';
+import { MUANI_PRICE_IDR, TAKO_URL } from '../config/game.js';
 import { getState } from '../state/store.js';
 import { sanitizeAvatarUrl, sanitizeDisplayName, sanitizeMessage, checkRateLimit } from '../lib/security.js';
+
+export const DONATION_POWERUPS = [
+  {
+    id: 'hidden_message',
+    label: 'Hidden Message',
+    minMuani: 5,
+    minLabel: '5 Muani (Rp 25rb)',
+    desc: 'Pesan tampil sebagai spoiler rahasia yang bisa diklik untuk dibuka',
+  },
+  {
+    id: 'sparkle',
+    label: 'Sparkle',
+    minMuani: 10,
+    minLabel: '10 Muani (Rp 50rb)',
+    desc: 'Lencana kilau emas di papan donasi dan kartu pesan',
+  },
+  {
+    id: 'priority_pin',
+    label: 'Priority Pin',
+    minMuani: 20,
+    minLabel: '20 Muani (Rp 100rb)',
+    desc: 'Pesan dukunganmu disorot khusus di daftar dukungan terbaru',
+  },
+  {
+    id: 'floating_coins',
+    label: 'Floating Coins',
+    minMuani: 50,
+    minLabel: '50 Muani (Rp 250rb)',
+    desc: 'Efek kilau koin emas mewah di baris papan donasi',
+  },
+  {
+    id: 'fire',
+    label: 'Fire',
+    minMuani: 200,
+    minLabel: 'Gift >= 1 Jt (200 M)',
+    desc: 'Bingkai aura api eksklusif di peringkat donasi & pesan',
+  },
+];
+
+export const PAYMENT_METHODS = [
+  { id: 'qris', label: 'QRIS' },
+  { id: 'gopay', label: 'GoPay' },
+  { id: 'dana', label: 'DANA' },
+];
 
 function cleanDonorUrl(url) {
   return sanitizeAvatarUrl(url);
 }
 
-/** Fetch recent individual donation entries. */
-export async function fetchRecentDonations(limit = 30) {
-  let dbRows = [];
+function normalizePowerUps(val) {
+  if (!Array.isArray(val)) return [];
+  return [...new Set(val.map((v) => String(v || '').toLowerCase().trim()).filter(Boolean))];
+}
 
+/** Fetch recent verified individual donation entries (with messages & Power Ups). */
+export async function fetchRecentDonations(limit = 30) {
   try {
-    const res = await Promise.race([
+    let res = await Promise.race([
       supabase
+        .from('donations')
+        .select('id, user_id, donor_name, donor_avatar_url, donor_avatar_emoji, muani_count, amount_idr, message, power_ups, created_at')
+        .order('created_at', { ascending: false })
+        .limit(limit),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2200)),
+    ]);
+
+    // Compatibility if V6 `power_ups` column isn't migrated yet
+    if (res.error) {
+      res = await supabase
         .from('donations')
         .select('id, user_id, donor_name, donor_avatar_url, donor_avatar_emoji, muani_count, amount_idr, message, created_at')
         .order('created_at', { ascending: false })
-        .limit(limit),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1800)),
-    ]);
-
-    if (!res.error && Array.isArray(res.data) && res.data.length > 0) {
-      dbRows = res.data.map((r) => ({ ...r, donor_avatar_url: cleanDonorUrl(r.donor_avatar_url) }));
+        .limit(limit);
     }
-  } catch {}
 
-  const localRows = getLocalDonations().map((r) => ({ ...r, donor_avatar_url: cleanDonorUrl(r.donor_avatar_url) }));
-  if (dbRows.length === 0) return localRows.slice(0, limit);
-
-  // Merge DB rows with any unsynced local rows (dedupe by id)
-  const seen = new Set(dbRows.map((r) => r.id));
-  const merged = [...dbRows];
-  for (const r of localRows) {
-    if (!seen.has(r.id) && String(r.id).startsWith('local-don-')) {
-      merged.push(r);
-    }
-  }
-  merged.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  return merged.slice(0, limit);
-}
-
-/**
- * Aggregate donations into a ranked Leaderboard (Top Muani Donors)
- * with each donor's profile photo, display name, total Muani, and total Rupiah.
- */
-export async function fetchDonationLeaderboard(limit = 20) {
-  // 1. Try server RPC first
-  try {
-    const data = await Promise.race([
-      rpc('get_donation_leaderboard', { p_limit: limit }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1600)),
-    ]);
-    if (Array.isArray(data) && data.length > 0) {
-      return data.map((row) => ({
-        donorKey: row.user_id || row.donor_name,
-        userId: row.user_id,
-        name: row.donor_name || 'Donatur',
-        avatarUrl: cleanDonorUrl(row.donor_avatar_url),
-        avatarEmoji: row.donor_avatar_emoji || '😎',
-        totalMuani: Number(row.total_muani || 0),
-        totalIdr: Number(row.total_idr || Number(row.total_muani || 0) * MUANI_PRICE_IDR),
-        donationCount: Number(row.donation_count || 1),
+    if (!res.error && Array.isArray(res.data)) {
+      return res.data.map((r) => ({
+        ...r,
+        donor_avatar_url: cleanDonorUrl(r.donor_avatar_url),
+        power_ups: normalizePowerUps(r.power_ups),
       }));
     }
   } catch {}
 
-  // 2. Fallback: aggregate from recent donations list
+  return [];
+}
+
+/**
+ * Fetch ranked Top Muani Donors (only verified paid donations from Supabase)
+ * with profile photo, display name, latest message, Power Ups, total Muani, and total Rupiah.
+ */
+export async function fetchDonationLeaderboard(limit = 50) {
+  try {
+    const data = await Promise.race([
+      rpc('get_donation_leaderboard', { p_limit: limit }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000)),
+    ]);
+    if (Array.isArray(data) && data.length > 0) {
+      return data.map((row) => ({
+        donorKey: row.donor_key || row.user_id || row.donor_name,
+        userId: row.user_id || null,
+        name: row.donor_name || 'Donatur',
+        avatarUrl: cleanDonorUrl(row.donor_avatar_url),
+        avatarEmoji: row.donor_avatar_emoji || 'preset:shades',
+        totalMuani: Number(row.total_muani || 0),
+        totalIdr: Number(row.total_idr || Number(row.total_muani || 0) * MUANI_PRICE_IDR),
+        donationCount: Number(row.donation_count || 1),
+        latestMessage: row.latest_message || '',
+        powerUps: normalizePowerUps(row.power_ups),
+      }));
+    }
+  } catch {}
+
+  // Fallback aggregation from recent verified `donations` rows
   const recent = await fetchRecentDonations(100);
   const byDonor = new Map();
 
@@ -82,11 +131,13 @@ export async function fetchDonationLeaderboard(limit = 20) {
     const existing = byDonor.get(key);
     const muani = Number(row.muani_count || 0);
     const idr = Number(row.amount_idr || muani * MUANI_PRICE_IDR);
+    const pus = normalizePowerUps(row.power_ups);
 
     if (existing) {
       existing.totalMuani += muani;
       existing.totalIdr += idr;
       existing.donationCount += 1;
+      existing.powerUps = [...new Set([...existing.powerUps, ...pus])];
       if (!existing.avatarUrl && row.donor_avatar_url) {
         existing.avatarUrl = row.donor_avatar_url;
       }
@@ -96,65 +147,92 @@ export async function fetchDonationLeaderboard(limit = 20) {
         userId: row.user_id || null,
         name: row.donor_name || 'Donatur',
         avatarUrl: row.donor_avatar_url || null,
-        avatarEmoji: row.donor_avatar_emoji || '😎',
+        avatarEmoji: row.donor_avatar_emoji || 'preset:shades',
         totalMuani: muani,
         totalIdr: idr,
         donationCount: 1,
+        latestMessage: row.message || '',
+        powerUps: pus,
       });
     }
   }
 
   return Array.from(byDonor.values())
-    .sort((a, b) => b.totalMuani - a.totalMuani || b.totalIdr - a.totalIdr)
+    .sort((a, b) => b.totalIdr - a.totalIdr || b.totalMuani - a.totalMuani)
     .slice(0, limit);
 }
 
 /**
- * Record a Muani donation (after user donates via Tako.id).
- * Persists to Supabase `donations` table and local storage.
+ * Create a live Tako.id payment invoice via `/api/tako-donate`.
+ * Automatically passes donor name, amount, paymentMethod, & message straight into Tako.id!
+ * Once paid, Tako's webhook (`/api/tako-webhook`) records the donation + Power Ups automatically.
  */
-export async function recordDonation({ muaniCount = 1, message = '', takoRef = null } = {}) {
-  if (!checkRateLimit('record_donation', { maxHits: 4, windowMs: 60_000 })) {
-    throw new Error('Terlalu banyak kiriman donasi dalam 1 menit. Coba sebentar lagi.');
+export async function createTakoDonation({
+  muaniCount = 1,
+  paymentMethod = 'qris',
+  message = '',
+  powerUps = [],
+} = {}) {
+  if (!checkRateLimit('tako_donate_create', { maxHits: 5, windowMs: 60_000 })) {
+    throw new Error('Terlalu banyak permintaan donasi dalam 1 menit. Tunggu sebentar ya.');
   }
 
   const qty = Math.max(1, Math.min(500, Math.floor(Number(muaniCount) || 1)));
-  const amountIdr = qty * MUANI_PRICE_IDR;
   const { user, profile } = getState();
 
-  const payload = {
-    user_id: user?.id || null,
-    donor_name: sanitizeDisplayName(profile?.display_name, 'Pemain TeSiMok'),
-    donor_avatar_url: cleanDonorUrl(profile?.avatar_url),
-    donor_avatar_emoji: profile?.avatar_emoji || 'preset:shades',
-    muani_count: qty,
-    amount_idr: amountIdr,
+  const body = {
+    muaniCount: qty,
+    paymentMethod,
+    donorName: sanitizeDisplayName(profile?.display_name, 'Pendukung Tesimok'),
+    donorEmail: user?.email || '',
+    userId: user?.id || null,
+    avatarUrl: cleanDonorUrl(profile?.avatar_url),
+    avatarEmoji: profile?.avatar_emoji || 'preset:shades',
     message: sanitizeMessage(message, 140),
-    tako_ref: takoRef ? sanitizeMessage(String(takoRef), 64) : null,
+    powerUps: normalizePowerUps(powerUps),
   };
-
-  let saved = null;
 
   try {
-    const { data, error } = await supabase
-      .from('donations')
-      .insert(payload)
-      .select()
-      .single();
+    const res = await fetch('/api/tako-donate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
 
-    if (!error && data) {
-      saved = data;
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) {
+      return { configured: false, fallbackUrl: TAKO_URL };
     }
+
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json?.error || `Gagal membuat pembayaran Tako.id (HTTP ${res.status})`);
+    }
+    return json;
   } catch (err) {
-    console.warn('[donation] Supabase insert fallback to local:', err.message);
+    if (err?.message?.includes('Failed to fetch') || err?.message?.includes('404')) {
+      return { configured: false, fallbackUrl: TAKO_URL };
+    }
+    throw err;
   }
+}
 
-  const entry = saved || {
-    ...payload,
-    id: `local-don-${Date.now()}`,
-    created_at: new Date().toISOString(),
-  };
+/** Subscribe to live verified donations so paid Tako.id transactions appear instantly. */
+export function watchDonations(onNewDonation) {
+  try {
+    const channel = supabase
+      .channel('public:donations-live')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'donations' },
+        (payload) => onNewDonation?.(payload.new),
+      )
+      .subscribe();
 
-  addLocalDonation(entry);
-  return entry;
+    return () => {
+      try { supabase.removeChannel(channel); } catch {}
+    };
+  } catch {
+    return () => {};
+  }
 }

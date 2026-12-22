@@ -63,7 +63,7 @@ export function HomeScreen() {
                 el('img', {
                   class: 'hero-square__img',
                   src: '/brand/tesimok-hero.webp',
-                  alt: 'Poster utama TeSiMok',
+                  alt: 'Poster utama Tesimok',
                 }),
               ),
 

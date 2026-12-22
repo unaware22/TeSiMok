@@ -1,7 +1,7 @@
 {
-  "name": "TeSiMok — Tebak Stiker Jomok",
-  "short_name": "TeSiMok",
-  "description": "Tebak gambar dari potongan kecilnya. Kumpulkan bintang, naik level, dan bertanding di battle mode real-time.",
+  "name": "Tesimok — Tebak Stiker Jomok",
+  "short_name": "Tesimok",
+  "description": "Tebak Stiker Jomok, Mencari tahu kamu suki atau bukan.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -49,6 +49,26 @@ export async function signIn(email, password) {
   return { data, error };
 }
 
+/**
+ * Create/sign in a real anonymous Supabase account for a Guest#NNNNN player
+ * so their Survival score, Ranked stars, and 1v1 matchmaking persist on the server.
+ */
+export async function signInAnonymouslyAsGuest(displayName, avatarEmoji = 'preset:shades') {
+  if (typeof supabase.auth.signInAnonymously !== 'function') {
+    return { data: null, error: new Error('Anonymous auth unavailable') };
+  }
+  const { data, error } = await supabase.auth.signInAnonymously({
+    options: {
+      data: {
+        display_name: displayName,
+        avatar_emoji: avatarEmoji,
+        is_guest: true,
+      },
+    },
+  });
+  return { data, error };
+}
+
 export async function signOut() {
   let error = null;
   try {
@@ -65,7 +85,12 @@ export async function signOut() {
     const toRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith('sb-') || k.includes('supabase'))) toRemove.push(k);
+      // Clear active Supabase auth tokens & active session cache, while preserving the
+      // persistent Guest Vault (`tesimok_guest_vault_v1` & `tesimok_guest_identity_v1`)
+      // so returning guests keep their exact Guest#NNNNN stars & survival records!
+      if (k && (k.startsWith('sb-') || k.includes('supabase') || k === 'tesimok_v4_store' || k === 'tesimok_auth_session_v2')) {
+        toRemove.push(k);
+      }
     }
     toRemove.forEach((k) => localStorage.removeItem(k));
   } catch {}

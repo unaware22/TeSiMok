@@ -22,15 +22,24 @@ export function el(tag, attrs = {}, ...children) {
       Object.assign(node.style, value);
     } else if (key === 'dataset' && typeof value === 'object') {
       Object.assign(node.dataset, value);
-    } else if (key === 'html') {
-      node.innerHTML = value;
     } else if (key === 'text') {
       node.textContent = value;
+    } else if (key === 'html') {
+      // Security hardening: raw innerHTML sink disabled; treat as safe plain text
+      node.textContent = String(value);
     } else if (key.startsWith('on') && typeof value === 'function') {
       node.addEventListener(key.slice(2).toLowerCase(), value);
+    } else if (key.startsWith('on')) {
+      // Block inline string event handlers (e.g. onclick="...")
+      continue;
     } else if (key === 'disabled' || key === 'checked' || key === 'selected') {
       node[key] = Boolean(value);
     } else {
+      // Block executable javascript:/vbscript: URLs on navigation/media attributes
+      if ((key === 'href' || key === 'src' || key === 'action' || key === 'formaction') && typeof value === 'string') {
+        const lower = value.trim().toLowerCase();
+        if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) continue;
+      }
       node.setAttribute(key, value);
     }
   }

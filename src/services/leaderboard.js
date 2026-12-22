@@ -1,275 +1,314 @@
 /**
  * services/leaderboard.js
- * Tournament (weekly ranked battle) and Global (stage adventure) boards.
+ * Strictly separate leaderboards for each page:
+ *   1. fetchSurvivalLeaderboard() -> Beranda (Survival points & rounds survived)
+ *   2. fetchRankedLeaderboard()   -> Ranked 1v1 (RR Rating, 5 Rank Tiers, W/L record)
+ * (Donation Leaderboard lives in services/donation.js!)
  */
 import { supabase, rpc } from './supabase.js';
 import {
-  DEFAULT_LEADERBOARD_TOURNAMENT,
-  DEFAULT_LEADERBOARD_GLOBAL,
-  DEFAULT_LEADERBOARD,
+  recordLocalSurvivalResult,
+  getLocalBoardEntries,
 } from './fallback-data.js';
+import { getRankTier, getProfileStars } from '../config/game.js';
 import { getState } from '../state/store.js';
 
 // ============================================================
-// Weekly ranked / tournament board
+// 1. Survival Leaderboard (Beranda)
 // ============================================================
 
-export async function fetchTournamentBoard(limit = 50) {
+export async function fetchSurvivalLeaderboard(limit = 25) {
   let list = [];
 
+  // 1a. Try hardened V5 RPC first (works for both registered & anonymous guests)
+  try {
+    const rpcData = await Promise.race([
+      rpc('get_survival_leaderboard', { p_limit: limit }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1800)),
+    ]);
+    if (Array.isArray(rpcData) && rpcData.length > 0) {
+      list = rpcData
+        .filter((r) => Number(r.survival_best_score ?? r.total_score ?? 0) > 0)
+        .map((r) => ({
+          userId: r.user_id || r.id,
+          name: r.display_name || 'Pemain',
+          avatarUrl: r.avatar_url || null,
+          avatarEmoji: r.avatar_emoji || 'preset:shades',
+          score: Number(r.survival_best_score ?? r.total_score ?? 0),
+          rounds: Number(r.survival_best_rounds ?? Math.max(1, Math.round(Number(r.total_score || 0) / 180))),
+        }));
+    }
+  } catch {}
+
+  // 1b. Fall back to direct `profiles` query (V4+ schema first, then legacy schema)
+  if (list.length === 0) {
+    try {
+      const res = await Promise.race([
+        supabase
+          .from('profiles')
+          .select('id, display_name, avatar_url, avatar_emoji, survival_best_score, survival_best_rounds, total_score')
+          .order('survival_best_score', { ascending: false })
+          .limit(limit),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2200)),
+      ]);
+
+      if (!res.error && Array.isArray(res.data)) {
+        list = res.data
+          .filter((r) => (r.survival_best_score ?? r.total_score ?? 0) > 0)
+          .map((r) => ({
+            userId: r.id,
+            name: r.display_name || 'Pemain',
+            avatarUrl: r.avatar_url || null,
+            avatarEmoji: r.avatar_emoji || 'preset:shades',
+            score: Number(r.survival_best_score ?? r.total_score ?? 0),
+            rounds: Number(r.survival_best_rounds ?? Math.max(1, Math.round((r.total_score || 0) / 180))),
+          }));
+      } else if (res.error) {
+        // Legacy Supabase schema compatibility (before V4/V5 SQL columns exist)
+        const legacy = await supabase
+          .from('profiles')
+          .select('id, display_name, avatar_emoji, total_score, stages_cleared')
+          .gt('total_score', 0)
+          .order('total_score', { ascending: false })
+          .limit(limit);
+        if (!legacy.error && Array.isArray(legacy.data)) {
+          list = legacy.data.map((r) => ({
+            userId: r.id,
+            name: r.display_name || 'Pemain',
+            avatarUrl: null,
+            avatarEmoji: r.avatar_emoji || 'preset:shades',
+            score: Number(r.total_score || 0),
+            rounds: Number(r.stages_cleared || Math.max(1, Math.round((r.total_score || 0) / 150))),
+          }));
+        }
+      }
+    } catch {}
+  }
+
+  // Merge local persisted entries (so Guest#NNNNN scores survive reloads & account switches on this device)
+  const { profile } = getState();
+  const localEntries = getLocalBoardEntries();
+  for (const entry of localEntries) {
+    if ((entry.survival_best_score || 0) <= 0 && (entry.survival_best_rounds || 0) <= 0) continue;
+    const mapped = {
+      userId: entry.id,
+      name: entry.display_name || 'Pemain',
+      avatarUrl: entry.avatar_url || null,
+      avatarEmoji: entry.avatar_emoji || 'preset:shades',
+      score: Number(entry.survival_best_score || 0),
+      rounds: Number(entry.survival_best_rounds || 0),
+      isMe: Boolean(profile && (entry.id === profile.id || (entry.is_guest && profile.is_guest && entry.display_name === profile.display_name))),
+    };
+    const idx = list.findIndex((e) => e.userId === mapped.userId || (entry.is_guest && e.name === mapped.name));
+    if (idx >= 0) {
+      if (mapped.score >= list[idx].score) list[idx] = { ...list[idx], ...mapped };
+    } else {
+      list.push(mapped);
+    }
+  }
+
+  // Always reflect active player's latest score immediately
+  if (profile && (profile.survival_best_score > 0 || profile.survival_best_rounds > 0)) {
+    const idx = list.findIndex((e) => e.userId === profile.id || (profile.is_guest && e.name === profile.display_name));
+    const mine = {
+      userId: profile.id,
+      name: profile.display_name || 'Kamu',
+      avatarUrl: profile.avatar_url || null,
+      avatarEmoji: profile.avatar_emoji || 'preset:shades',
+      score: Number(profile.survival_best_score || 0),
+      rounds: Number(profile.survival_best_rounds || 0),
+      isMe: true,
+    };
+    if (idx >= 0) list[idx] = mine;
+    else list.push(mine);
+  }
+
+  list.sort((a, b) => b.score - a.score || b.rounds - a.rounds);
+  return list.slice(0, limit);
+}
+
+/** Save a completed Survival run to Supabase via hardened RPC (with V4 + legacy fallbacks) + local vault. */
+export async function recordSurvivalResult({ score = 0, roundsSurvived = 0 }) {
+  const safeRounds = Math.max(0, Math.min(500, Math.floor(Number(roundsSurvived) || 0)));
+  const maxPossibleScore = safeRounds * 400 + 500;
+  const safeScore = Math.max(0, Math.min(maxPossibleScore, Math.floor(Number(score) || 0)));
+  const activeProfile = getState().profile;
+  const local = recordLocalSurvivalResult(safeScore, safeRounds, activeProfile);
+
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user?.id) {
+      let synced = false;
+      try {
+        await rpc('record_survival_score', {
+          p_score: safeScore,
+          p_rounds: safeRounds,
+        });
+        synced = true;
+      } catch {}
+
+      if (!synced) {
+        const up = await supabase
+          .from('profiles')
+          .update({
+            survival_best_score: local.bestScore,
+            survival_best_rounds: local.bestRounds,
+            total_score: Math.max(local.profile.total_score || 0, local.bestScore),
+          })
+          .eq('id', user.id);
+
+        if (up.error) {
+          // Legacy schema fallback (columns survival_best_* not yet added in Supabase)
+          await supabase
+            .from('profiles')
+            .update({
+              total_score: Math.max(local.profile.total_score || 0, local.bestScore),
+              stages_cleared: Math.max(local.profile.stages_cleared || 0, local.bestRounds),
+            })
+            .eq('id', user.id);
+        }
+      }
+    }
+  } catch {}
+
+  return local;
+}
+
+// ============================================================
+// 2. Ranked 1v1 Leaderboard (Ranked Page · 5 Star Tiers up to 100 ★)
+// ============================================================
+
+export async function fetchRankedLeaderboard(limit = 25) {
+  let list = [];
+
+  // 2a. Try `get_ranked_leaderboard` RPC
   try {
     const data = await Promise.race([
       rpc('get_ranked_leaderboard', { p_limit: limit }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1800)),
     ]);
 
-    if (data && data.length > 0) {
-      const userIds = data.map((r) => r.user_id).filter(Boolean);
-      let profilesMap = {};
-      if (userIds.length > 0) {
-        try {
-          const { data: profs } = await supabase
-            .from('profiles')
-            .select('id, display_name, avatar_emoji, rating, is_premium')
-            .in('id', userIds);
-          if (profs) {
-            profilesMap = Object.fromEntries(profs.map((p) => [p.id, p]));
-          }
-        } catch {}
+    if (Array.isArray(data) && data.length > 0) {
+      list = data
+        .filter((row) => Number(row.rank_stars ?? row.wins ?? 0) > 0 || Number(row.losses ?? 0) > 0)
+        .map((row) => {
+          const stars = Math.max(0, Math.floor(Number(row.rank_stars ?? row.wins ?? 0)));
+          return {
+            userId: row.user_id || row.id,
+            name: row.display_name || row.player_name || 'Pemain Ranked',
+            avatarUrl: row.avatar_url || null,
+            avatarEmoji: row.avatar_emoji || 'preset:shades',
+            stars,
+            tier: getRankTier(stars),
+            wins: Number(row.wins ?? row.ranked_wins ?? 0),
+            losses: Number(row.losses ?? row.ranked_losses ?? 0),
+          };
+        });
+    }
+  } catch {}
+
+  // 2b. Fall back to querying `profiles` (V4+ schema first, then legacy schema)
+  if (list.length === 0) {
+    try {
+      const res = await Promise.race([
+        supabase
+          .from('profiles')
+          .select('id, display_name, avatar_url, avatar_emoji, rank_stars, ranked_wins, ranked_losses')
+          .order('rank_stars', { ascending: false })
+          .limit(limit),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2200)),
+      ]);
+      if (!res.error && Array.isArray(res.data)) {
+        list = res.data
+          .filter((p) => (Number(p.rank_stars) || 0) > 0 || (Number(p.ranked_wins) || 0) > 0 || (Number(p.ranked_losses) || 0) > 0)
+          .map((p) => {
+            const stars = Math.max(0, Math.floor(Number(p.rank_stars ?? p.ranked_wins ?? 0)));
+            return {
+              userId: p.id,
+              name: p.display_name || 'Pemain',
+              avatarUrl: p.avatar_url || null,
+              avatarEmoji: p.avatar_emoji || 'preset:shades',
+              stars,
+              tier: getRankTier(stars),
+              wins: Number(p.ranked_wins ?? 0),
+              losses: Number(p.ranked_losses ?? 0),
+            };
+          });
+      } else if (res.error) {
+        // Legacy Supabase schema fallback (before `rank_stars` column exists)
+        const legacy = await supabase
+          .from('profiles')
+          .select('id, display_name, avatar_emoji, rating, ranked_wins, ranked_losses')
+          .or('ranked_wins.gt.0,ranked_losses.gt.0')
+          .order('ranked_wins', { ascending: false })
+          .limit(limit);
+        if (!legacy.error && Array.isArray(legacy.data)) {
+          list = legacy.data.map((p) => {
+            const stars = Math.max(0, Math.floor(Number(p.rating < 500 ? p.rating : p.ranked_wins) || 0));
+            return {
+              userId: p.id,
+              name: p.display_name || 'Pemain',
+              avatarUrl: null,
+              avatarEmoji: p.avatar_emoji || 'preset:shades',
+              stars,
+              tier: getRankTier(stars),
+              wins: Number(p.ranked_wins ?? 0),
+              losses: Number(p.ranked_losses ?? 0),
+            };
+          });
+        }
       }
-
-      list = data.map((row) => {
-        const p = profilesMap[row.user_id] || {};
-        return {
-          userId: row.user_id,
-          name: p.display_name || row.player_name || 'Pemain Ranked',
-          avatar: p.avatar_emoji || row.avatar_emoji || '😎',
-          score: row.points ?? 0,
-          battle_score: row.points ?? 0,
-          rating: row.rating ?? p.rating ?? 1000,
-          wins: row.wins ?? 0,
-          losses: row.losses ?? 0,
-          isPremium: Boolean(p.is_premium),
-        };
-      });
-    }
-  } catch (err) {
-    console.warn('[leaderboard] get_ranked_leaderboard failed or timed out:', err.message);
+    } catch {}
   }
 
-  if (list.length === 0) {
-    list = [...DEFAULT_LEADERBOARD_TOURNAMENT];
-  }
-
-  // Inject current player if available
+  // Merge local persisted entries (so Guest#NNNNN ranked stars persist across reloads & switches)
   const { profile } = getState();
-  if (profile) {
-    const myId = profile.id;
-    const existingIdx = list.findIndex((e) => e.userId === myId);
-    const myEntry = {
-      userId: myId,
-      name: profile.display_name || 'Kamu',
-      avatar: profile.avatar_emoji || '😎',
-      rating: profile.rating ?? 1000,
-      battle_score: profile.battle_score ?? 0,
-      score: profile.battle_score ?? 0,
-      wins: profile.ranked_wins ?? 0,
-      losses: profile.ranked_losses ?? 0,
-      isPremium: Boolean(profile.is_premium_active),
-      isMe: true,
+  const localEntries = getLocalBoardEntries();
+  for (const entry of localEntries) {
+    const stars = Math.max(0, Math.floor(Number(entry.rank_stars ?? 0)));
+    const hasPlayed = stars > 0 || (entry.ranked_wins || 0) > 0 || (entry.ranked_losses || 0) > 0 || (entry.ranked_draws || 0) > 0;
+    if (!hasPlayed) continue;
+    const mapped = {
+      userId: entry.id,
+      name: entry.display_name || 'Pemain',
+      avatarUrl: entry.avatar_url || null,
+      avatarEmoji: entry.avatar_emoji || 'preset:shades',
+      stars,
+      tier: getRankTier(stars),
+      wins: Number(entry.ranked_wins ?? 0),
+      losses: Number(entry.ranked_losses ?? 0),
+      isMe: Boolean(profile && (entry.id === profile.id || (entry.is_guest && profile.is_guest && entry.display_name === profile.display_name))),
     };
-
-    if (existingIdx >= 0) {
-      list[existingIdx] = myEntry;
+    const idx = list.findIndex((e) => e.userId === mapped.userId || (entry.is_guest && e.name === mapped.name));
+    if (idx >= 0) {
+      if (mapped.stars >= list[idx].stars) list[idx] = { ...list[idx], ...mapped };
     } else {
-      list.push(myEntry);
+      list.push(mapped);
     }
   }
 
-  // Sort by rating DESC, then wins DESC, then battle_score DESC
-  list.sort((a, b) => {
-    if ((b.rating ?? 1000) !== (a.rating ?? 1000)) {
-      return (b.rating ?? 1000) - (a.rating ?? 1000);
-    }
-    if ((b.wins ?? 0) !== (a.wins ?? 0)) {
-      return (b.wins ?? 0) - (a.wins ?? 0);
-    }
-    return (b.battle_score ?? b.score ?? 0) - (a.battle_score ?? a.score ?? 0);
-  });
-
-  return list.slice(0, limit);
-}
-
-/** Seconds remaining until the weekly board resets. */
-export function secondsUntilWeeklyReset() {
-  const now = new Date();
-  const day = now.getUTCDay();               // 0 = Sunday
-  const daysUntilMonday = (8 - day) % 7 || 7;
-  const nextMonday = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() + daysUntilMonday,
-  ));
-  return Math.max(0, (nextMonday.getTime() - now.getTime()) / 1000);
-}
-
-// ============================================================
-// Global stage adventure board
-// ============================================================
-
-export async function fetchGlobalBoard(limit = 50) {
-  let list = [];
-
-  try {
-    const res = await Promise.race([
-      supabase
-        .from('profiles')
-        .select('id, display_name, avatar_emoji, total_score, total_stars, stages_cleared, rating, is_premium')
-        .order('total_score', { ascending: false })
-        .order('total_stars', { ascending: false })
-        .limit(limit),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500)),
-    ]);
-
-    if (!res.error && res.data && res.data.length > 0) {
-      list = res.data.map((row) => ({
-        userId: row.id,
-        name: row.display_name || 'Pemain',
-        avatar: row.avatar_emoji || '😎',
-        stage_score: row.stage_score ?? row.total_score ?? 0,
-        score: row.stage_score ?? row.total_score ?? 0,
-        rating: row.rating ?? 1000,
-        stars: row.total_stars ?? 0,
-        stages_cleared: row.stages_cleared ?? 0,
-        isPremium: Boolean(row.is_premium),
-      }));
-    }
-  } catch (err) {
-    console.warn('[leaderboard] fetchGlobalBoard failed or timed out:', err.message);
-  }
-
-  if (list.length === 0) {
-    list = [...DEFAULT_LEADERBOARD_GLOBAL];
-  }
-
-  // Inject current player if available
-  const { profile } = getState();
+  // Always inject/update active player's latest ranked stars
   if (profile) {
-    const myId = profile.id;
-    const existingIdx = list.findIndex((e) => e.userId === myId);
-    const myEntry = {
-      userId: myId,
-      name: profile.display_name || 'Kamu',
-      avatar: profile.avatar_emoji || '😎',
-      stage_score: profile.stage_score ?? profile.total_score ?? 0,
-      score: profile.stage_score ?? profile.total_score ?? 0,
-      stars: profile.total_stars ?? 0,
-      stages_cleared: profile.stages_cleared ?? 0,
-      rating: profile.rating ?? 1000,
-      isPremium: Boolean(profile.is_premium_active),
-      isMe: true,
-    };
-
-    if (existingIdx >= 0) {
-      list[existingIdx] = myEntry;
-    } else {
-      list.push(myEntry);
+    const stars = getProfileStars(profile);
+    const hasPlayedRanked = stars > 0 || (profile.ranked_wins || 0) > 0 || (profile.ranked_losses || 0) > 0 || (profile.ranked_draws || 0) > 0;
+    if (hasPlayedRanked) {
+      const idx = list.findIndex((e) => e.userId === profile.id || (profile.is_guest && e.name === profile.display_name));
+      const mine = {
+        userId: profile.id,
+        name: profile.display_name || 'Kamu',
+        avatarUrl: profile.avatar_url || null,
+        avatarEmoji: profile.avatar_emoji || 'preset:shades',
+        stars,
+        tier: getRankTier(stars),
+        wins: Number(profile.ranked_wins ?? 0),
+        losses: Number(profile.ranked_losses ?? 0),
+        isMe: true,
+      };
+      if (idx >= 0) list[idx] = mine;
+      else list.push(mine);
     }
   }
 
-  // Sort by stage_score DESC, then stars DESC, then stages_cleared DESC
-  list.sort((a, b) => {
-    const scoreA = a.stage_score ?? a.score ?? 0;
-    const scoreB = b.stage_score ?? b.score ?? 0;
-    if (scoreB !== scoreA) return scoreB - scoreA;
-    if ((b.stars ?? 0) !== (a.stars ?? 0)) return (b.stars ?? 0) - (a.stars ?? 0);
-    return (b.stages_cleared ?? 0) - (a.stages_cleared ?? 0);
-  });
-
+  list.sort((a, b) => b.stars - a.stars || b.wins - a.wins);
   return list.slice(0, limit);
-}
-
-// ============================================================
-// Stage board (best stars on a specific stage)
-// ============================================================
-
-export async function fetchStageBoard(stageId, limit = 20) {
-  const { data, error } = await supabase
-    .from('stage_progress')
-    .select('user_id, stars, best_score, best_accuracy')
-    .eq('stage_id', stageId)
-    .order('stars', { ascending: false })
-    .order('best_score', { ascending: false })
-    .limit(limit);
-
-  if (error) throw new Error(error.message);
-  if (!data || data.length === 0) return [];
-
-  const ids = data.map((r) => r.user_id);
-  const { data: profiles } = await supabase
-    .from('profiles')
-    .select('id, display_name, avatar_emoji, is_premium')
-    .in('id', ids);
-
-  const byId = Object.fromEntries((profiles || []).map((p) => [p.id, p]));
-
-  return data.map((row) => {
-    const p = byId[row.user_id] || {};
-    return {
-      userId: row.user_id,
-      name: p.display_name || 'Pemain',
-      avatar: p.avatar_emoji || '😎',
-      stars: row.stars ?? 0,
-      score: row.best_score ?? 0,
-      accuracy: row.best_accuracy ?? 0,
-      isPremium: Boolean(p.is_premium),
-    };
-  });
-}
-
-// ============================================================
-// My rank
-// ============================================================
-
-export async function fetchMyRank(userId, board = 'tournament', existingList = null) {
-  const { profile } = getState();
-
-  const list = existingList && existingList.length > 0
-    ? existingList
-    : (board === 'tournament' ? await fetchTournamentBoard(50) : await fetchGlobalBoard(50));
-
-  const myIdx = list.findIndex((e) => e.userId === userId || e.isMe);
-  const rank = myIdx >= 0 ? myIdx + 1 : list.length + 1;
-
-  if (board === 'tournament') {
-    return {
-      rank,
-      points: profile?.battle_score ?? 0,
-      battle_score: profile?.battle_score ?? 0,
-      rating: profile?.rating ?? 1000,
-      wins: profile?.ranked_wins ?? 0,
-      losses: profile?.ranked_losses ?? 0,
-    };
-  }
-
-  // Global stage
-  return {
-    rank,
-    points: profile?.stage_score ?? profile?.total_score ?? 0,
-    stage_score: profile?.stage_score ?? profile?.total_score ?? 0,
-    stars: profile?.total_stars ?? 0,
-    stages_cleared: profile?.stages_cleared ?? 0,
-  };
-}
-
-export function mondayOfThisWeek() {
-  const now = new Date();
-  const dow = now.getUTCDay();
-  const diff = (dow + 6) % 7;                  // days since Monday
-  const monday = new Date(Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() - diff,
-  ));
-  return monday.toISOString().slice(0, 10);
 }

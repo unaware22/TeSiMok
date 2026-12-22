@@ -4,6 +4,12 @@
  */
 import { fetchProfile, computeLifeState } from '../services/profile.js';
 import { getSession } from '../services/supabase.js';
+import {
+  updateLocalProfile,
+  saveGuestProfileSnapshot,
+  loadGuestProfileSnapshot,
+  mergeGuestStats,
+} from '../services/fallback-data.js';
 
 const listeners = new Set();
 
@@ -15,6 +21,12 @@ function readCachedAuth() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed.user && parsed.profile) {
+        if (typeof parsed.profile.avatar_url === 'string' && (parsed.profile.avatar_url.startsWith('/stickers/') || parsed.profile.avatar_url.startsWith('/brand/'))) {
+          parsed.profile.avatar_url = null;
+          if (!parsed.profile.avatar_emoji || parsed.profile.avatar_emoji.length <= 1) {
+            parsed.profile.avatar_emoji = '😎';
+          }
+        }
         return parsed;
       }
     }
@@ -94,8 +106,25 @@ export async function loadProfile() {
   }
 
   try {
-    const profile = await fetchProfile(currentUser);
+    let profile = await fetchProfile(currentUser);
     if (profile) {
+      // Never let an empty/new remote anonymous row overwrite saved Guest survival/ranked stats!
+      const isGuestUser = Boolean(
+        currentUser?.is_anonymous
+        || currentUser?.is_guest
+        || profile.is_guest
+        || String(profile.id || '').startsWith('guest-')
+        || String(profile.display_name || '').startsWith('Guest#'),
+      );
+      if (isGuestUser) {
+        const snap = loadGuestProfileSnapshot();
+        const merged = snap ? mergeGuestStats(snap, { ...profile, is_guest: true }) : { ...profile, is_guest: true };
+        profile = updateLocalProfile(merged);
+        saveGuestProfileSnapshot(profile);
+      } else {
+        updateLocalProfile(profile);
+      }
+
       setState({
         user: currentUser,
         profile,
@@ -117,8 +146,12 @@ export async function loadProfile() {
   return null;
 }
 
-/** Apply a locally-updated profile (after a purchase, claim, etc). */
+/** Apply a locally-updated profile (after a game, battle, purchase, claim, etc). */
 export function applyProfile(profile) {
+  if (profile) {
+    updateLocalProfile(profile);
+    saveGuestProfileSnapshot(profile);
+  }
   setState({ profile, lifeState: computeLifeState(profile) });
   if (state.user && profile) {
     persistAuth(state.user, profile);
@@ -199,10 +232,6 @@ export function stopLifeTicker() {
 // ============================================================
 // Derived helpers
 // ============================================================
-
-export function isPremium() {
-  return Boolean(state.profile?.is_premium_active);
-}
 
 export function hasLives() {
   return (state.profile?.lives ?? 0) > 0;

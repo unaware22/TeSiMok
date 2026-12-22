@@ -1,42 +1,53 @@
+/**
+ * services/profile.js
+ * Profile reads, mutations, life regen, and avatar upload (Supabase Storage + local fallback).
+ */
 import { supabase, rpc } from './supabase.js';
 import { LIFE_REGEN_MS, MAX_LIVES } from '../config/game.js';
-import { getLocalStore, updateLocalProfile } from './fallback-data.js';
+import { getLocalStore, updateLocalProfile, loadGuestProfileSnapshot, mergeGuestStats } from './fallback-data.js';
+import { sanitizeProfilePatch, validateAvatarFile } from '../lib/security.js';
 
 // ============================================================
 // Reads
 // ============================================================
 
-/**
- * Fetch the current player's profile.
- * Runs lazy life/key regeneration server-side via the get_profile() RPC,
- * or falls back to local storage seamlessly.
- */
 export async function fetchProfile(passedUser = null) {
-  try {
-    const data = await rpc('get_profile');
-    if (data) return normalizeProfile(data);
-  } catch (err) {
-    // Try reading profile row directly if RPC is not present
+  const isLocalGuestId = Boolean(passedUser?.id && String(passedUser.id).startsWith('guest-'));
+
+  if (!isLocalGuestId) {
     try {
-      const user = passedUser || (await supabase.auth.getUser().catch(() => ({})))?.data?.user;
-      if (user) {
-        const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
-        if (!error && data) return normalizeProfile(data);
-      }
-    } catch {}
+      const data = await Promise.race([
+        rpc('get_profile'),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 1800)),
+      ]);
+      if (data) return normalizeProfile(data);
+    } catch {
+      try {
+        const user = passedUser || (await supabase.auth.getUser().catch(() => ({})))?.data?.user;
+        if (user && !String(user.id || '').startsWith('guest-')) {
+          const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+          if (!error && data) return normalizeProfile(data);
+        }
+      } catch {}
+    }
   }
 
-  // Fallback only if there is an authenticated user session
   try {
     const user = passedUser || (await supabase.auth.getUser().catch(() => ({})))?.data?.user;
     if (user) {
       const store = getLocalStore();
+      const guestSnap = isLocalGuestId || user.is_anonymous || user.is_guest ? loadGuestProfileSnapshot() : null;
+      const base = guestSnap ? mergeGuestStats(store.profile, guestSnap) : store.profile;
       return normalizeProfile({
-        ...store.profile,
+        ...base,
         id: user.id,
-        email: user.email,
-        display_name: user.user_metadata?.display_name || user.email?.split('@')[0] || 'Pemain',
-        avatar_emoji: user.user_metadata?.avatar_emoji || '😎',
+        email: user.email || null,
+        display_name: base?.display_name && base.display_name !== 'Pemain'
+          ? base.display_name
+          : (user.user_metadata?.display_name || user.email?.split('@')[0] || 'Pemain'),
+        avatar_emoji: base?.avatar_emoji || user.user_metadata?.avatar_emoji || 'preset:shades',
+        avatar_url: base?.avatar_url || user.user_metadata?.avatar_url || null,
+        is_guest: Boolean(isLocalGuestId || user.is_anonymous || user.is_guest || base?.is_guest),
       });
     }
   } catch {}
@@ -44,23 +55,20 @@ export async function fetchProfile(passedUser = null) {
   return null;
 }
 
-/** Public profile for any user (leaderboard / battle opponent). */
 export async function fetchPublicProfile(userId) {
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, display_name, avatar_emoji, rating, ranked_wins, ranked_losses, total_stars, is_premium')
+      .select('id, display_name, avatar_emoji, avatar_url, rating, ranked_wins, ranked_losses, total_stars')
       .eq('id', userId)
       .maybeSingle();
 
     if (!error && data) return data;
   } catch {}
 
-  const store = getLocalStore();
-  return store.profile;
+  return getLocalStore().profile;
 }
 
-/** Batch fetch profiles keyed by id (used by leaderboards & battles). */
 export async function fetchProfilesMap(userIds = []) {
   const unique = [...new Set(userIds.filter(Boolean))];
   if (unique.length === 0) return {};
@@ -68,7 +76,7 @@ export async function fetchProfilesMap(userIds = []) {
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, display_name, avatar_emoji, rating, is_premium')
+      .select('id, display_name, avatar_emoji, avatar_url, rating')
       .in('id', unique);
 
     if (!error && data) {
@@ -80,13 +88,9 @@ export async function fetchProfilesMap(userIds = []) {
 }
 
 // ============================================================
-// Life regeneration (client-side mirror of the server logic)
+// Life regeneration
 // ============================================================
 
-/**
- * Compute the live life state without hitting the server.
- * The server remains authoritative — this only drives the UI countdown.
- */
 export function computeLifeState(profile) {
   if (!profile) {
     return { lives: MAX_LIVES, maxLives: MAX_LIVES, msToNext: 0, isFull: true, progress: 1 };
@@ -100,12 +104,11 @@ export function computeLifeState(profile) {
     return { lives: maxLives, maxLives, msToNext: 0, isFull: true, progress: 1 };
   }
 
-  const elapsed = Date.now() - new Date(profile.life_regen_at).getTime();
-  const remainder = elapsed % LIFE_REGEN_MS;
+  const elapsed = Date.now() - new Date(profile.life_regen_at || Date.now()).getTime();
+  const remainder = Math.max(0, elapsed) % LIFE_REGEN_MS;
   msToNext = LIFE_REGEN_MS - remainder;
 
-  // Optimistically tick lives forward so the UI matches the server's lazy refill
-  const gained = Math.floor(elapsed / LIFE_REGEN_MS);
+  const gained = Math.floor(Math.max(0, elapsed) / LIFE_REGEN_MS);
   lives = Math.min(maxLives, lives + Math.max(0, gained));
 
   return {
@@ -118,17 +121,97 @@ export function computeLifeState(profile) {
 }
 
 // ============================================================
+// Avatar Upload (Resize 256x256 square + Supabase Storage `avatars` bucket)
+// ============================================================
+
+/**
+ * Compress & center-crop a gallery image into a crisp 256x256 square,
+ * upload to Supabase Storage `avatars` bucket, and fall back gracefully
+ * to a compact Data URL if Storage isn't configured yet.
+ * @param {File} file
+ * @returns {Promise<{ url: string, storedInCloud: boolean }>}
+ */
+export async function uploadProfileAvatar(file) {
+  await validateAvatarFile(file, 5 * 1024 * 1024);
+
+  const { blob, dataUrl } = await compressAvatarImage(file, 256);
+
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const path = `${user.id}/avatar_${Date.now()}.webp`;
+      const { error: uploadErr } = await supabase.storage
+        .from('avatars')
+        .upload(path, blob, {
+          contentType: blob.type || 'image/webp',
+          upsert: true,
+        });
+
+      if (!uploadErr) {
+        const { data: pub } = supabase.storage.from('avatars').getPublicUrl(path);
+        if (pub?.publicUrl) {
+          return { url: pub.publicUrl, storedInCloud: true };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[profile] Supabase Storage upload fallback to local data URL:', err.message);
+  }
+
+  return { url: dataUrl, storedInCloud: false };
+}
+
+function compressAvatarImage(file, size = 256) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar tidak didukung.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+
+        // Center-crop square
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+
+        const mime = 'image/webp';
+        const dataUrl = canvas.toDataURL(mime, 0.84);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              // Fallback to JPEG if webp unsupported
+              canvas.toBlob((jpgBlob) => {
+                resolve({ blob: jpgBlob, dataUrl: canvas.toDataURL('image/jpeg', 0.84) });
+              }, 'image/jpeg', 0.84);
+              return;
+            }
+            resolve({ blob, dataUrl });
+          },
+          mime,
+          0.84,
+        );
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// ============================================================
 // Mutations
 // ============================================================
 
-/** Spend one life before starting a stage run. Server-authoritative with local fallback. */
 export async function spendLife() {
   try {
-    const data = await rpc('spend_life', { p_user: (await currentUserId()) });
+    const data = await rpc('spend_life', { p_user: await currentUserId() });
     if (data) return normalizeProfile(data);
-  } catch (err) {
-    console.warn('[profile] spend_life RPC failed, falling back to local:', err.message);
-  }
+  } catch {}
 
   const store = getLocalStore();
   const currentLives = store.profile.lives ?? MAX_LIVES;
@@ -140,26 +223,20 @@ export async function spendLife() {
   return normalizeProfile(updated);
 }
 
-/** Refill lives to max via the server or local. */
 export async function refillLivesServer() {
   try {
     const data = await rpc('refill_lives', { p_user: await currentUserId() });
     if (data) return normalizeProfile(data);
-  } catch (err) {
-    console.warn('[profile] refill_lives RPC failed, falling back to local:', err.message);
-  }
+  } catch {}
 
-  const updated = updateLocalProfile({ lives: MAX_LIVES });
-  return normalizeProfile(updated);
+  return normalizeProfile(updateLocalProfile({ lives: MAX_LIVES }));
 }
 
 export async function claimDailyReward() {
   try {
     const data = await rpc('claim_daily_reward');
     if (data) return data;
-  } catch (err) {
-    console.warn('[profile] claim_daily_reward RPC failed, falling back to local:', err.message);
-  }
+  } catch {}
 
   const store = getLocalStore();
   const today = new Date().toISOString().slice(0, 10);
@@ -181,63 +258,54 @@ export async function claimDailyReward() {
   };
 }
 
-export async function purchaseSku(sku) {
-  try {
-    const data = await rpc('purchase_sku', { p_sku: sku });
-    if (data) return data;
-  } catch (err) {
-    console.warn('[profile] purchase_sku RPC failed, applying locally:', err.message);
+export async function purchaseWithCoins(sku, coinCost) {
+  const store = getLocalStore();
+  const currentCoins = store.profile.coins ?? 0;
+  if (currentCoins < coinCost) {
+    throw new Error('Koin kamu tidak cukup. Mainkan Stage atau Mode Stiker untuk mengumpulkan koin!');
   }
 
-  const store = getLocalStore();
-  const patch = {};
-
+  const patch = { coins: currentCoins - coinCost };
   if (sku === 'lives_refill') {
     patch.lives = MAX_LIVES;
   } else if (sku === 'keys_pack_5') {
     patch.answer_keys = (store.profile.answer_keys || 0) + 5;
-  } else if (sku === 'sticker_pack_exclusive') {
-    store.ownedStickers = ['hai', 'lucu', 'terluka', 'sibuk', 'jempol', 'api', 'sigma', 'nangis', 'polisi', 'mahkota'];
-  } else if (sku === 'premium_monthly') {
-    patch.is_premium = true;
-    patch.is_premium_active = true;
-    patch.premium_tier = 'monthly';
-    patch.premium_until = new Date(Date.now() + 30 * 86400000).toISOString();
-  } else if (sku === 'premium_yearly') {
-    patch.is_premium = true;
-    patch.is_premium_active = true;
-    patch.premium_tier = 'yearly';
-    patch.premium_until = new Date(Date.now() + 365 * 86400000).toISOString();
-  } else if (sku === 'no_ads') {
-    patch.is_premium = true;
-    patch.is_premium_active = true;
   }
 
-  const updated = updateLocalProfile(patch);
-  return { success: true, sku, profile: normalizeProfile(updated) };
+  const updated = await updateProfile(patch);
+  return { success: true, sku, profile: updated };
 }
 
-/** Update mutable profile fields (name, avatar, preferences). */
 export async function updateProfile(patch) {
+  // Security: enforce strict property-level allowlist (blocks client tampering of stars/scores/coins)
+  const safePatch = sanitizeProfilePatch(patch);
+  if (Object.keys(safePatch).length === 0) {
+    return normalizeProfile(getLocalStore().profile);
+  }
+
+  // Always update local cache immediately for instant UI responsiveness
+  const localUpdated = updateLocalProfile(safePatch);
+
   try {
     const userId = await currentUserId();
     const { data, error } = await supabase
       .from('profiles')
-      .update(patch)
+      .update(safePatch)
       .eq('id', userId)
       .select()
       .single();
 
-    if (!error && data) return normalizeProfile(data);
-  } catch {}
+    if (!error && data) {
+      updateLocalProfile(data);
+      return normalizeProfile(data);
+    }
+  } catch (err) {
+    console.warn('[profile] Supabase update fallback:', err.message);
+  }
 
-  const updated = updateLocalProfile(patch);
-  return normalizeProfile(updated);
+  return normalizeProfile(localUpdated);
 }
 
-/**
- * Buy a sticker using coins.
- */
 export async function buySticker(stickerId) {
   try {
     await rpc('purchase_sticker', { p_sticker_id: stickerId });
@@ -252,17 +320,10 @@ export async function fetchOwnedStickerIds() {
       .from('user_stickers')
       .select('sticker_id')
       .eq('user_id', userId);
-
     if (!error && data) return data.map((r) => r.sticker_id);
   } catch {}
-
-  const store = getLocalStore();
-  return store.ownedStickers || [];
+  return getLocalStore().ownedStickers || [];
 }
-
-// ============================================================
-// Helpers
-// ============================================================
 
 export async function currentUserId() {
   const { data: { user } } = await supabase.auth.getUser();
@@ -272,14 +333,9 @@ export async function currentUserId() {
 
 function normalizeProfile(row) {
   if (!row) return null;
-
-  const isPremiumActive =
-    Boolean(row.is_premium) &&
-    (!row.premium_until || new Date(row.premium_until) > new Date());
-
   return {
     ...row,
     max_lives: row.max_lives || MAX_LIVES,
-    is_premium_active: isPremiumActive,
+    avatar_url: row.avatar_url || null,
   };
 }

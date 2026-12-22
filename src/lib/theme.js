@@ -1,11 +1,11 @@
 /**
  * lib/theme.js
- * Theme manager for TeSiMok: switches between Antigravity Dark Mode and Modern Light Mode.
- * Persists user preference to localStorage.
+ * Unslop Light / Warm Dark theme manager with 1.6px SVG Sun/Moon toggle.
  */
 import { el } from './dom.js';
+import { IconSun, IconMoon } from '../components/icons.js';
 
-const THEME_STORAGE_KEY = 'tesimok_theme';
+const THEME_STORAGE_KEY = 'tesimok_theme_v4';
 const listeners = new Set();
 
 export function getTheme() {
@@ -13,11 +13,11 @@ export function getTheme() {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') return saved;
   } catch {}
-  return 'light'; // Default to Clean Modern Light Theme matching UIUX.png
+  return 'light';
 }
 
 export function setTheme(theme) {
-  const target = theme === 'light' ? 'light' : 'dark';
+  const target = theme === 'dark' ? 'dark' : 'light';
   try {
     localStorage.setItem(THEME_STORAGE_KEY, target);
   } catch {}
@@ -25,71 +25,52 @@ export function setTheme(theme) {
   document.documentElement.setAttribute('data-theme', target);
   document.documentElement.style.colorScheme = target;
 
-  for (const listener of listeners) {
-    try {
-      listener(target);
-    } catch (e) {
-      console.error('[theme] listener failed:', e);
-    }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', target === 'dark' ? '#161513' : '#F7F4EE');
+
+  for (const fn of listeners) {
+    try { fn(target); } catch {}
   }
   return target;
 }
 
 export function toggleTheme() {
-  const current = getTheme();
-  const next = current === 'dark' ? 'light' : 'dark';
-  return setTheme(next);
+  return setTheme(getTheme() === 'dark' ? 'light' : 'dark');
 }
 
 export function initTheme() {
+  return setTheme(getTheme());
+}
+
+export function subscribeTheme(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/** Quiet 36x36 line-icon toggle button for top header */
+export function ThemeToggleBtn() {
+  const renderIcon = (t) => (t === 'dark' ? IconSun({ size: 16 }) : IconMoon({ size: 16 }));
+  const labelFor = (t) => (t === 'dark' ? 'Ganti ke mode terang' : 'Ganti ke mode gelap');
+
   const current = getTheme();
-  document.documentElement.setAttribute('data-theme', current);
-  document.documentElement.style.colorScheme = current;
-  return current;
-}
-
-export function subscribeTheme(callback) {
-  listeners.add(callback);
-  return () => listeners.delete(callback);
-}
-
-/**
- * Reusable theme toggle button (shows ☀️ in dark mode, 🌙 in light mode).
- */
-export function ThemeToggleBtn({ size = 'md' } = {}) {
-  const currentTheme = getTheme();
-  const isDark = currentTheme === 'dark';
-
   const btn = el('button', {
-    class: 'icon-btn theme-toggle-btn',
+    class: 'icon-btn',
     type: 'button',
-    'aria-label': isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap',
-    title: isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap',
-    style: {
-      fontSize: size === 'sm' ? '1rem' : '1.15rem',
-      cursor: 'pointer',
-      width: size === 'sm' ? '36px' : '42px',
-      height: size === 'sm' ? '36px' : '42px',
-      flex: `0 0 ${size === 'sm' ? '36px' : '42px'}`,
-      display: 'inline-flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      transition: 'transform 0.15s ease, background 0.15s ease, border-color 0.15s ease',
+    'aria-label': labelFor(current),
+    title: labelFor(current),
+    onClick: () => {
+      const next = toggleTheme();
+      btn.replaceChildren(renderIcon(next));
+      btn.setAttribute('aria-label', labelFor(next));
+      btn.setAttribute('title', labelFor(next));
     },
-    onClick: (e) => {
-      e.stopPropagation();
-      const newTheme = toggleTheme();
-      btn.textContent = newTheme === 'dark' ? '☀️' : '🌙';
-      btn.setAttribute('aria-label', newTheme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap');
-      btn.setAttribute('title', newTheme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap');
-    },
-  }, isDark ? '☀️' : '🌙');
+  }, renderIcon(current));
 
-  // Update button if theme changed from another trigger
-  const unsubscribe = subscribeTheme((newTheme) => {
-    btn.textContent = newTheme === 'dark' ? '☀️' : '🌙';
-    btn.setAttribute('aria-label', newTheme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap');
-    btn.setAttribute('title', newTheme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap');
+  subscribeTheme((next) => {
+    if (!document.body.contains(btn)) return;
+    btn.replaceChildren(renderIcon(next));
+    btn.setAttribute('aria-label', labelFor(next));
+    btn.setAttribute('title', labelFor(next));
   });
 
   return btn;

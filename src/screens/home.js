@@ -1,251 +1,150 @@
 /**
- * screens/home.js
- * Main hub: stage hero card, mode shortcuts, daily reward prompt,
- * leaderboard preview, and ad slot for free players.
+ * screens/home.js — Beranda (Mode Survival)
+ * Clean, focused, unslopped layout:
+ * - Left (Desktop) / Top (Mobile):
+ *     1. ONE unobstructed large square TeSiMok artwork poster
+ *     2. Crisp primary Play button RIGHT BELOW the poster (Play icon + "Play")
+ *     3. Quiet personal Survival best bar (2 nyawa per sesi, acak semua tipe stiker)
+ * - Right (Desktop) / Bottom (Mobile):
+ *     Dedicated Survival Leaderboard (points & rounds survived)
  */
-import { el, mount } from '../lib/dom.js';
-import { Button, SectionHead, AdSlot, Badge, RowItem } from '../components/primitives.js';
-import { BottomNav, GreetingBar } from '../components/shell.js';
-import { TeSiMokBrandBadge } from '../components/icons.js';
-import { fetchStageProgress, fetchStages } from '../services/stages.js';
-import { shouldShowAds } from '../services/shop.js';
+import { el } from '../lib/dom.js';
+import { mountShell, renderAvatarImg } from '../components/shell.js';
+import { IconPlay } from '../components/icons.js';
+import { Button, Spinner, EmptyState } from '../components/primitives.js';
+import { fetchSurvivalLeaderboard } from '../services/leaderboard.js';
+import { SURVIVAL_HEARTS } from '../config/game.js';
 import { formatNumber } from '../lib/format.js';
-import { getState, setState } from '../state/store.js';
+import { getState } from '../state/store.js';
 import * as router from '../state/router.js';
 
 export function HomeScreen() {
   let isMounted = true;
+  let entries = [];
+  let loading = true;
+
   render();
-  loadData();
+  loadBoard();
 
-  async function loadData() {
+  async function loadBoard() {
     try {
-      const [progress, stages] = await Promise.all([fetchStageProgress(), fetchStages()]);
+      const data = await fetchSurvivalLeaderboard(50);
       if (!isMounted) return;
-      setState({ stageProgress: progress });
-
-      // Show a "resume" hint pointing at the furthest unlocked stage
-      const nextStage = pickNextStage(progress.stages, stages);
-      updateHero(nextStage, progress);
+      entries = data;
     } catch (err) {
-      console.error('[home] Failed to load data:', err);
+      console.warn('[home] survival leaderboard error:', err);
+    } finally {
+      if (isMounted) {
+        loading = false;
+        render();
+      }
     }
   }
 
-  function pickNextStage(progressStages, stages) {
-    const unlocked = progressStages.filter((s) => s.unlocked);
-    const uncleared = unlocked.find((s) => !s.cleared);
-    if (uncleared) return uncleared;
-    if (unlocked.length) return unlocked[unlocked.length - 1];
-    return stages[0] || null;
-  }
-
-  function updateHero(stage, progress) {
-    const host = document.getElementById('home-hero');
-    if (!host || !stage) return;
-
-    host.replaceChildren(
-      el('div', { class: 'row-between', style: { width: '100%', marginBottom: '14px', zIndex: '2', position: 'relative' } },
-        el('div', {},
-          el('div', { class: 'hero__title', style: { fontSize: '1.3rem' } }, `Stage ${stage.stage_id || stage.id}`),
-          el('div', { class: 'hero__sub', style: { fontSize: '0.82rem', opacity: '0.85' } }, 'Tebak Stiker'),
-        ),
-        el('button', {
-          class: 'icon-btn icon-btn--plain',
-          type: 'button',
-          style: { color: 'rgba(255,255,255,0.7)', fontSize: '1.4rem' },
-          onClick: (e) => {
-            e.stopPropagation();
-            router.navigate('stages');
-          },
-        }, '›'),
-      ),
-
-      // Center brand sticker badge
-      el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '6px auto 14px' } },
-        TeSiMokBrandBadge({ size: 'md' }),
-      ),
-
-      // White CTA button
-      el('div', { style: { position: 'relative', zIndex: '2', width: '100%' } },
-        Button({
-          label: 'Mulai Stage',
-          variant: 'white',
-          size: 'md',
-          block: true,
-          onClick: () => router.navigate('stages'),
-        }),
-      ),
-    );
-
-    // Make the whole card tappable to go to stage selection
-    host.onclick = (e) => {
-      if (e.target.closest('button')) return;
-      router.navigate('stages');
-    };
+  function startSurvival() {
+    router.navigate('game', { mode: 'all' });
   }
 
   function render() {
-    const { profile, lifeState } = getState();
-    const showAds = shouldShowAds(profile);
-
-    mount(
-      el('div', { class: 'shell' },
-        GreetingBar({
-          profile: profile || { display_name: 'Player123', avatar_emoji: '😎' },
-          greeting: 'Halo,',
-          onResourceClick: (tab) => router.navigate('shop', { tab: tab || 'lives' }),
-        }),
-
-        // Stage Hero Card matching UIUX.png Screen 2
-        el('div', { class: 'hero', id: 'home-hero' },
-          el('div', { class: 'row-between', style: { width: '100%', marginBottom: '14px', zIndex: '2', position: 'relative' } },
-            el('div', {},
-              el('div', { class: 'hero__title', style: { fontSize: '1.3rem' } }, 'Stage 1'),
-              el('div', { class: 'hero__sub', style: { fontSize: '0.82rem', opacity: '0.85' } }, 'Tebak Stiker'),
-            ),
-            el('button', {
-              class: 'icon-btn icon-btn--plain',
-              type: 'button',
-              style: { color: 'rgba(255,255,255,0.7)', fontSize: '1.4rem' },
-              onClick: (e) => {
-                e.stopPropagation();
-                router.navigate('stages');
-              },
-            }, '›'),
-          ),
-
-          el('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '6px auto 14px' } },
-            TeSiMokBrandBadge({ size: 'md' }),
-          ),
-
-          el('div', { style: { position: 'relative', zIndex: '2', width: '100%' } },
-            Button({
-              label: 'Mulai',
-              variant: 'white',
-              size: 'md',
-              block: true,
-              onClick: () => router.navigate('stages'),
-            }),
-          ),
-        ),
-
-        // 3 Menu List Cards matching UIUX.png Screen 2
-        el('div', { class: 'stack stack-3', style: { margin: '16px 0' } },
-          RowItem({
-            icon: '🏆',
-            iconVariant: 'gold',
-            title: 'Battle Mode',
-            subtitle: 'Ikut turnamen & leaderboard',
-            chevron: true,
-            onClick: () => router.navigate('battle'),
-          }),
-          RowItem({
-            icon: '👑',
-            iconVariant: 'gold',
-            title: 'Subscription',
-            subtitle: 'Bebas iklan & stiker eksklusif',
-            chevron: true,
-            onClick: () => router.navigate('subscription'),
-          }),
-          RowItem({
-            icon: '🛍️',
-            iconVariant: 'coral',
-            title: 'Toko',
-            subtitle: 'Beli nyawa, kunci, dll.',
-            chevron: true,
-            onClick: () => router.navigate('shop'),
-          }),
-        ),
-
-        // Daily reward prompt
-        el('div', { id: 'daily-prompt' }),
-
-        // Clean subtle stats strip
-        el('div', { class: 'stat-grid', style: { margin: '8px 0 16px' } },
-          el('div', {
-            class: 'stat card--interactive',
-            style: { cursor: 'pointer' },
-            onClick: () => router.navigate('stages'),
-          },
-            el('div', { class: 'stat__value' }, `${getState().stageProgress?.totalStars ?? profile?.total_stars ?? 0}`),
-            el('div', { class: 'stat__label' }, '⭐ Bintang'),
-          ),
-          el('div', {
-            class: 'stat card--interactive',
-            style: { cursor: 'pointer' },
-            onClick: () => router.navigate('battle'),
-          },
-            el('div', { class: 'stat__value' }, `${profile?.ranked_wins ?? 0}`),
-            el('div', { class: 'stat__label' }, '⚔️ Menang'),
-          ),
-          el('div', {
-            class: 'stat card--interactive',
-            style: { cursor: 'pointer' },
-            onClick: () => router.navigate('leaderboard'),
-          },
-            el('div', { class: 'stat__value' }, `${profile?.rating ?? 1000}`),
-            el('div', { class: 'stat__label' }, '🏆 Rating'),
-          ),
-          el('div', {
-            class: 'stat card--interactive',
-            style: { cursor: 'pointer' },
-            onClick: () => router.navigate('shop'),
-          },
-            el('div', { class: 'stat__value' }, formatNumber(profile?.coins ?? 0)),
-            el('div', { class: 'stat__label' }, '🪙 Koin'),
-          ),
-        ),
-
-        // Ad slot for free players
-        showAds ? AdSlot({ format: 'banner' }) : null,
-      ),
-      BottomNav('home', handleNav),
-    );
-
-    // Render the daily reward card (needs live state)
-    renderDailyPrompt();
-  }
-
-  function renderDailyPrompt() {
-    const host = document.getElementById('daily-prompt');
-    if (!host) return;
-
+    if (!isMounted) return;
     const { profile } = getState();
-    if (!profile) return;
+    const myId = profile?.id;
+    const bestScore = profile?.survival_best_score || 0;
+    const bestRounds = profile?.survival_best_rounds || 0;
 
-    const lastClaim = profile.last_daily_claim;
-    const today = new Date().toISOString().slice(0, 10);
-    const canClaim = lastClaim !== today;
+    mountShell({
+      activeId: 'home',
+      profile,
+      children: [
+          el('div', { class: 'split-page' },
+            // LEFT / TOP: Square TeSiMok Poster + Play Button Below + Quiet Personal Best
+            el('section', { class: 'hero-square-wrap', 'aria-label': 'Mulai survival' },
+              el('div', { class: 'hero-square' },
+                el('img', {
+                  class: 'hero-square__img',
+                  src: '/brand/tesimok-hero.webp',
+                  alt: 'Poster utama TeSiMok',
+                }),
+              ),
 
-    if (!canClaim) return;
+              Button({
+                label: 'Play',
+                variant: 'primary',
+                size: 'lg',
+                block: true,
+                class: 'btn btn--primary btn--lg btn--block play-below-btn',
+                icon: IconPlay({ size: 18, color: '#FDFBF7' }),
+                onClick: startSurvival,
+              }),
 
-    host.replaceChildren(
-      el('div', { class: 'card card--interactive', style: { borderColor: 'var(--line-gold)' },
-        onClick: () => router.navigate('daily') },
-        el('div', { class: 'row', style: { gap: '12px' } },
-          el('div', { class: 'row-item__icon row-item__icon--gold' }, '🎁'),
-          el('div', { class: 'grow' },
-            el('div', { class: 'row-item__title' }, 'Hadiah Harian Siap!'),
-            el('div', { class: 'row-item__sub' },
-              `Streak hari ke-${((profile.daily_streak || 0) % 7) + 1} · Ketuk untuk klaim`),
+              el('div', { class: 'survival-meta' },
+                el('div', { class: 'survival-meta__item' },
+                  el('span', { class: 't-meta' }, `Survival · ${SURVIVAL_HEARTS} nyawa`),
+                  el('span', { class: 'survival-meta__val' }, `${bestRounds} ronde`),
+                ),
+                el('div', { class: 'survival-meta__item', style: { textAlign: 'right' } },
+                  el('span', { class: 't-meta' }, 'Skor survival tertinggi'),
+                  el('span', { class: 'survival-meta__val' }, formatNumber(bestScore)),
+                ),
+              ),
+            ),
+
+            // RIGHT / BOTTOM: Dedicated Survival Leaderboard
+            el('section', { class: 'panel panel--flush', 'aria-label': 'Papan peringkat survival' },
+              el('div', { class: 'panel__head' },
+                el('h1', { class: 'panel__title' }, 'Peringkat survival'),
+                el('span', { class: 'panel__meta' }, 'Poin bertahan'),
+              ),
+
+              loading
+                ? Spinner()
+                : entries.length === 0
+                  ? EmptyState({
+                      title: 'Belum ada skor survival',
+                      text: 'Tekan tombol Play untuk mencetak rekor pertama',
+                    })
+                  : el('div', { class: 'lb-list' },
+                      el('div', { class: 'lb-header lb-grid--survival' },
+                        el('span', {}, '#'),
+                        el('span', {}, 'Pemain'),
+                        el('span', { class: 'lb-col-hide-sm', style: { textAlign: 'right' } }, 'Bertahan'),
+                        el('span', { style: { textAlign: 'right' } }, 'Skor'),
+                      ),
+                      el('div', { class: 'lb-scroll', 'aria-label': 'Daftar peringkat survival' },
+                        ...entries.slice(0, 50).map((entry, idx) => {
+                          const rank = idx + 1;
+                          const isMe = entry.userId === myId || entry.isMe;
+                          return el('div', { class: `lb-row lb-grid--survival${isMe ? ' lb-row--me' : ''}` },
+                            el('span', { class: `lb-rank${rank <= 3 ? ' lb-rank--top' : ''}` }, String(rank)),
+                            el('div', { class: 'lb-player' },
+                              el('span', { class: 'lb-avatar' },
+                                renderAvatarImg({
+                                  avatar_url: entry.avatarUrl,
+                                  avatar_emoji: entry.avatarEmoji,
+                                  display_name: entry.name,
+                                }),
+                              ),
+                              el('div', { class: 'grow' },
+                                el('div', { class: 'row gap-2' },
+                                  el('span', { class: 'lb-name' }, entry.name),
+                                  isMe ? el('span', { class: 'tag tag--accent' }, 'Kamu') : null,
+                                ),
+                                el('div', { class: 'lb-sub' }, `${entry.rounds} ronde bertahan`),
+                              ),
+                            ),
+                            el('span', { class: 'lb-num lb-num--muted lb-col-hide-sm' }, `${entry.rounds} rnd`),
+                            el('span', { class: 'lb-num' }, formatNumber(entry.score)),
+                          );
+                        }),
+                      ),
+                    ),
+            ),
           ),
-          el('span', { class: 'row-item__chev' }, '›'),
-        ),
-      ),
-    );
+        ],
+      });
   }
 
   return () => {
     isMounted = false;
   };
-}
-
-/** Shared bottom-nav handler. */
-export function handleNav(id) {
-  if (id === 'battle') return router.navigate('battle');
-  if (id === 'leaderboard') return router.navigate('leaderboard');
-  if (id === 'shop') return router.navigate('shop');
-  if (id === 'profile') return router.navigate('profile');
-  return router.navigate('home');
 }

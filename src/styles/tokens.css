@@ -1,99 +1,75 @@
 /* ============================================================
-   TeSiMok v2 — Design Tokens
-   Matches UIUX.png: light surfaces (white / soft grey), white
-   cards with hairline borders, deep-navy primary actions, warm
-   gold accents, coral for lives & destructive actions.
+   TeSiMok — Unslop Design Tokens
+   World: Warm editorial paper & print studio (paired with the
+   crimson & ink TESIMOK poster).
+   - 4px spacing grid
+   - One warm neutral ramp, 3 text roles, 1 brand accent
+   - Instrument Sans (400-600) + JetBrains Mono (tabular figures)
+   - Nested radii (6 / 8 / 12 / 16), zero hue gradients or glows
    ============================================================ */
 
 :root {
-  /* ---------- Brand palette ---------- */
-  --navy-900: #0B0F19;
-  --navy-800: #131B2A;
-  --navy-700: #1E293B;
-  --navy-600: #334155;
-  --navy-500: #475569;
+  /* ---------- Warm Neutral Ramp (Light) ---------- */
+  --bg-page: #F7F4EE;
+  --bg-card: #FDFBF7;
+  --bg-raised: #EFE9DF;
+  --bg-subtle: #E6DFD3;
+  --bg-ink: #1F1B16;
+  --bg-ink-hover: #2E2922;
+  --bg-header: rgba(247, 244, 238, 0.92);
+  --bg-mobile-nav: rgba(253, 251, 247, 0.96);
+  --bg-table-head: rgba(239, 233, 223, 0.42);
+  --bg-row-hover: rgba(239, 233, 223, 0.52);
 
-  --gold-300: #FDE047;
-  --gold-400: #FACC15;
-  --gold-500: #F59E0B;
-  --gold-600: #D97706;
-  --gold-100: rgba(245, 158, 11, 0.16);
+  /* ---------- Text Roles (3 only) ---------- */
+  --text-primary: #1F1B16;
+  --text-secondary: #5E554A;
+  --text-muted: #7B7266;
+  --text-on-accent: #FDFBF7;
+  --text-on-ink: #F7F4EE;
 
-  --coral-400: #F87171;
-  --coral-500: #EF4444;
-  --coral-600: #DC2626;
-  --coral-100: rgba(239, 68, 68, 0.18);
+  /* ---------- Quiet Hairlines (6% - 14% of ink) ---------- */
+  --border-hairline: rgba(31, 27, 22, 0.08);
+  --border-mid: rgba(31, 27, 22, 0.14);
+  --border-strong: rgba(31, 27, 22, 0.24);
 
-  --mint-400: #34D399;
-  --mint-500: #10B981;
-  --mint-600: #059669;
-  --mint-100: rgba(16, 185, 129, 0.18);
+  /* ---------- Single Brand Accent (Print Crimson) ---------- */
+  --accent: #B92626;
+  --accent-hover: #9E1F1F;
+  --accent-soft: rgba(185, 38, 38, 0.08);
+  --accent-border: rgba(185, 38, 38, 0.24);
 
-  --sky-400: #38BDF8;
-  --sky-500: #0EA5E9;
-  --sky-100: rgba(14, 165, 233, 0.18);
+  /* ---------- Semantic (Muted inside ramp) ---------- */
+  --ok: #16803C;
+  --ok-soft: #E8F4EC;
+  --bad: #C22A2A;
+  --bad-soft: #FBEAEA;
+  --warn: #A36814;
+  --warn-soft: #F7EFE0;
 
-  --violet-400: #C084FC;
-  --violet-500: #A855F7;
-  --violet-100: rgba(168, 85, 247, 0.18);
+  /* ---------- Top Highlight (used cleanly on dark buttons/rows) ---------- */
+  --inset-top: none;
 
-  /* ---------- Semantic: Clean Modern Light Theme (UIUX.png) ---------- */
-  --bg-app: #F8FAFC;
-  --bg-surface: #FFFFFF;
-  --bg-elevated: #FFFFFF;
-  --bg-sunken: #F1F5F9;
+  /* ---------- Rank Tier Mineral Tones (Used only on 5 rank emblems) ---------- */
+  --rank-bronze: #9A5B32;
+  --rank-silver: #6B7280;
+  --rank-gold: #B07D18;
+  --rank-diamond: #256E8A;
+  --rank-master: #A82020;
 
-  --surface-card: #FFFFFF;
-  --surface-card-hover: #F8FAFC;
-  --surface-solid: #F8FAFC;
-  --surface-cream: #FFFDF9;
-  --surface-glass: rgba(255, 255, 255, 0.94);
-  --surface-tint: #F1F5F9;
+  /* ---------- Neutral Elevation ---------- */
+  --shadow-sm: 0 1px 2px rgba(31, 27, 22, 0.05);
+  --shadow-md: 0 8px 24px rgba(31, 27, 22, 0.06);
+  --shadow-lg: 0 16px 40px rgba(31, 27, 22, 0.10);
 
-  --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #64748B;
-  --text-on-navy: #FFFFFF;
-  --text-on-gold: #0F172A;
-  --text-on-cream: #0F172A;
+  /* ---------- Radii (Nested scale) ---------- */
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
 
-  --line-soft: rgba(0, 0, 0, 0.08);
-  --line-mid: rgba(0, 0, 0, 0.14);
-  --line-strong: rgba(0, 0, 0, 0.22);
-  --line-gold: rgba(245, 158, 11, 0.45);
-
-  /* ---------- Gradients ---------- */
-  --grad-gold: linear-gradient(135deg, #FBBF24 0%, #F59E0B 100%);
-  --grad-coral: linear-gradient(135deg, #F87171 0%, #EF4444 100%);
-  --grad-mint: linear-gradient(135deg, #34D399 0%, #10B981 100%);
-  --grad-sky: linear-gradient(135deg, #38BDF8 0%, #0284C7 100%);
-  --grad-violet: linear-gradient(135deg, #C084FC 0%, #9333EA 100%);
-  --grad-navy: linear-gradient(160deg, #1E293B 0%, #0F172A 100%);
-  --grad-premium: linear-gradient(150deg, #1E293B 0%, #0B0F19 100%);
-  --grad-boss: linear-gradient(135deg, rgba(239, 68, 68, 0.22) 0%, rgba(30, 20, 25, 0.92) 100%);
-
-  /* ---------- Elevation ---------- */
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.08);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.1);
-  --shadow-gold: 0 4px 14px rgba(245, 158, 11, 0.2);
-  --shadow-coral: 0 4px 14px rgba(239, 68, 68, 0.2);
-  --shadow-boss: 0 6px 20px rgba(239, 68, 68, 0.25);
-  --shadow-navy: 0 4px 14px rgba(15, 23, 42, 0.12);
-  --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-  --nav-bg: rgba(255, 255, 255, 0.96);
-
-  /* ---------- Radii ---------- */
-  --r-xs: 8px;
-  --r-sm: 12px;
-  --r-md: 16px;
-  --r-lg: 22px;
-  --r-xl: 28px;
-  --r-2xl: 36px;
-  --r-pill: 999px;
-
-  /* ---------- Spacing ---------- */
+  /* ---------- 4px Spacing Scale ---------- */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -105,74 +81,64 @@
   --sp-12: 48px;
 
   /* ---------- Typography ---------- */
-  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Outfit', 'Inter', sans-serif;
+  --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-  --fs-xs: 0.6875rem;
-  --fs-sm: 0.8125rem;
-  --fs-base: 0.9375rem;
-  --fs-md: 1.0625rem;
-  --fs-lg: 1.25rem;
-  --fs-xl: 1.5rem;
-  --fs-2xl: 1.875rem;
-  --fs-3xl: 2.375rem;
-  --fs-4xl: 3rem;
-
-  /* ---------- Motion ---------- */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* ---------- Motion (One curve, restrained durations) ---------- */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --t-fast: 140ms;
-  --t-mid: 240ms;
-  --t-slow: 400ms;
+  --t-mid: 200ms;
+  --t-enter: 340ms;
 
   /* ---------- Layout ---------- */
-  --nav-height: 68px;
-  --shell-max: 520px;
-  --shell-max-wide: 1080px;
-
-  /* ---------- Game states ---------- */
-  --ok: var(--mint-500);
-  --warn: var(--gold-500);
-  --bad: var(--coral-500);
+  --container-max: 1200px;
+  --header-h: 60px;
+  --mobile-nav-h: 60px;
 }
 
-/* ---------- Semantic: Dark Theme Override ---------- */
+/* ============================================================
+   Unslop Warm Dark Mode (references/tokens.md Warm Dark Ramp)
+   Depth comes from surface steps & 8% hairlines — zero colored glows
+   ============================================================ */
 [data-theme="dark"] {
-  --bg-app: #0B0F19;
-  --bg-surface: #131B2A;
-  --bg-elevated: #1A2436;
-  --bg-sunken: #070A10;
+  --bg-page: #161513;
+  --bg-card: #1C1A18;
+  --bg-raised: #262421;
+  --bg-subtle: #312E2A;
+  --bg-ink: #12110F;
+  --bg-ink-hover: #211F1C;
+  --bg-header: rgba(22, 21, 19, 0.92);
+  --bg-mobile-nav: rgba(28, 26, 24, 0.96);
+  --bg-table-head: rgba(38, 36, 33, 0.55);
+  --bg-row-hover: rgba(38, 36, 33, 0.65);
 
-  --surface-card: #131B2A;
-  --surface-card-hover: #1A2436;
-  --surface-solid: #151E2E;
-  --surface-cream: #182030;
-  --surface-glass: rgba(19, 27, 42, 0.92);
-  --surface-tint: #1C2638;
+  --text-primary: #EFE9DE;
+  --text-secondary: #AAA398;
+  --text-muted: #8A847A;
+  --text-on-accent: #FDFBF7;
+  --text-on-ink: #EFE9DE;
 
-  --text-primary: #F1F5F9;
-  --text-secondary: #94A3B8;
-  --text-muted: #64748B;
-  --text-on-navy: #FFFFFF;
-  --text-on-gold: #0B0F19;
-  --text-on-cream: #F1F5F9;
+  --border-hairline: rgba(239, 233, 222, 0.08);
+  --border-mid: rgba(239, 233, 222, 0.14);
+  --border-strong: rgba(239, 233, 222, 0.24);
 
-  --line-soft: rgba(255, 255, 255, 0.08);
-  --line-mid: rgba(255, 255, 255, 0.14);
-  --line-strong: rgba(255, 255, 255, 0.22);
-  --line-gold: rgba(245, 158, 11, 0.45);
+  --accent: #CC3333;
+  --accent-hover: #DF3E3E;
+  --accent-soft: rgba(204, 51, 51, 0.14);
+  --accent-border: rgba(204, 51, 51, 0.34);
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-sm: 0 3px 8px rgba(0, 0, 0, 0.45);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.55);
-  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.7);
-  --shadow-gold: 0 4px 14px rgba(245, 158, 11, 0.25);
-  --shadow-coral: 0 4px 14px rgba(239, 68, 68, 0.25);
-  --shadow-boss: 0 6px 20px rgba(239, 68, 68, 0.35);
-  --shadow-navy: 0 6px 20px rgba(0, 0, 0, 0.4);
-  --shadow-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ok: #4CC38A;
+  --ok-soft: rgba(76, 195, 138, 0.14);
+  --bad: #E5484D;
+  --bad-soft: rgba(229, 72, 77, 0.14);
+  --warn: #E0A44B;
+  --warn-soft: rgba(224, 164, 75, 0.14);
 
-  --nav-bg: rgba(19, 27, 42, 0.95);
+  /* Depth via surface steps & hairlines on dark, not heavy shadows */
+  --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.48);
+  --inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* ============================================================
@@ -189,18 +155,21 @@
 html {
   font-size: 16px;
   -webkit-text-size-adjust: 100%;
+  scrollbar-gutter: stable;
+  overflow-y: scroll;
 }
 
 body {
-  font-family: var(--font-body);
-  background: var(--bg-app);
+  font-family: var(--font-sans);
+  font-weight: 400;
+  background-color: var(--bg-page);
   color: var(--text-primary);
   min-height: 100vh;
   min-height: 100dvh;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overscroll-behavior-y: none;
+  line-height: 1.5;
 }
 
 button,
@@ -218,15 +187,15 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 
-img {
+img,
+video {
   display: block;
   max-width: 100%;
 }
 
 a {
-  color: var(--sky-400);
+  color: inherit;
   text-decoration: none;
-  font-weight: 600;
 }
 
 ul,
@@ -235,133 +204,79 @@ ol {
 }
 
 :focus-visible {
-  outline: 2px solid var(--sky-400);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 4px;
-}
-
-/* Scrollbar */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--line-mid);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(22, 35, 47, 0.26);
+  border-radius: var(--r-xs);
 }
 
 /* ============================================================
-   Typography helpers
+   Typography (Weights 400-600 only, Sentence Case, Tabular Figures)
    ============================================================ */
 h1,
 h2,
 h3,
 h4 {
-  font-family: var(--font-display);
-  font-weight: 800;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+  font-family: var(--font-sans);
+  font-weight: 500;
   color: var(--text-primary);
+  line-height: 1.18;
 }
 
-.t-display {
-  font-family: var(--font-display);
-  font-size: clamp(2rem, 7.5vw, var(--fs-3xl));
-  font-weight: 900;
-  line-height: 1.08;
-  letter-spacing: -0.035em;
+.t-page-title {
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 
-.t-title {
-  font-family: var(--font-display);
-  font-size: var(--fs-xl);
-  font-weight: 800;
+.t-section-title {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
 }
 
-.t-subtitle {
+.t-body {
+  font-size: 14px;
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
-  line-height: 1.55;
-  font-weight: 400;
+  line-height: 1.5;
 }
 
-.t-label {
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+.t-meta {
+  font-size: 12px;
   color: var(--text-muted);
-  font-weight: 600;
+  line-height: 1.35;
 }
 
-.t-gold {
-  color: var(--gold-600);
+.t-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.t-muted {
-  color: var(--text-muted);
-}
-
-.t-center {
-  text-align: center;
-}
+.t-center { text-align: center; }
 
 /* ============================================================
-   Utilities
+   Layout Utilities (4px steps)
    ============================================================ */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
+.stack { display: flex; flex-direction: column; }
+.gap-1 { gap: var(--sp-1); }
+.gap-2 { gap: var(--sp-2); }
+.gap-3 { gap: var(--sp-3); }
+.gap-4 { gap: var(--sp-4); }
+.gap-5 { gap: var(--sp-5); }
+.gap-6 { gap: var(--sp-6); }
 
-.stack {
-  display: flex;
-  flex-direction: column;
-}
-
-.stack-2 { gap: var(--sp-2); }
-.stack-3 { gap: var(--sp-3); }
-.stack-4 { gap: var(--sp-4); }
-.stack-5 { gap: var(--sp-5); }
-.stack-6 { gap: var(--sp-6); }
-
-.row {
-  display: flex;
-  align-items: center;
-}
-
+.row { display: flex; align-items: center; }
 .row-between {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
 }
-
-.grow { flex: 1; }
-
+.grow { flex: 1; min-width: 0; }
 .hidden { display: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .motion-demo img {
+    animation: none !important;
   }
 }

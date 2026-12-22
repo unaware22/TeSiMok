@@ -1,29 +1,31 @@
 /**
- * main.js — application entry point.
- * Boots Supabase auth, hydrates the store, registers routes, and starts routing.
+ * main.js — TeSiMok Application Entry Point
+ * Strictly 3 main pages (Beranda, Ranked, Donasi) + Profile + Survival Game + Auth.
  */
 import './style.css';
 
 import { onAuthStateChange, getSession } from './services/supabase.js';
-import { loadProfile, startLifeTicker, stopLifeTicker, getState, clearSession } from './state/store.js';
+import { loadProfile, getState, clearSession } from './state/store.js';
 import * as router from './state/router.js';
 import { setSoundEnabled } from './lib/audio.js';
 import { initTheme } from './lib/theme.js';
+import { initOnlinePresence } from './services/presence.js';
 
 // ============================================================
-// Route registry
+// Route Registry (3 Core Pages + Survival Arena + Profile + Auth)
 // ============================================================
 
 router.register('auth', () => import('./screens/auth.js').then((m) => m.AuthScreen));
 router.register('home', () => import('./screens/home.js').then((m) => m.HomeScreen));
-router.register('stages', () => import('./screens/stages.js').then((m) => m.StageSelectScreen));
 router.register('game', () => import('./screens/game.js').then((m) => m.GameScreen));
-router.register('battle', () => import('./screens/battle.js').then((m) => m.BattleScreen));
-router.register('shop', () => import('./screens/shop.js').then((m) => m.ShopScreen));
-router.register('subscription', () => import('./screens/subscription.js').then((m) => m.SubscriptionScreen));
-router.register('daily', () => import('./screens/daily.js').then((m) => m.DailyRewardScreen));
-router.register('leaderboard', () => import('./screens/leaderboard.js').then((m) => m.LeaderboardScreen));
+router.register('ranked', () => import('./screens/ranked.js').then((m) => m.RankedScreen));
+router.register('donation', () => import('./screens/donation.js').then((m) => m.DonationScreen));
 router.register('profile', () => import('./screens/profile.js').then((m) => m.ProfileScreen));
+
+// Graceful aliases for any legacy hashes
+router.register('battle', () => import('./screens/ranked.js').then((m) => m.RankedScreen));
+router.register('stages', () => import('./screens/home.js').then((m) => m.HomeScreen));
+router.register('leaderboard', () => import('./screens/home.js').then((m) => m.HomeScreen));
 
 // ============================================================
 // Boot
@@ -31,26 +33,20 @@ router.register('profile', () => import('./screens/profile.js').then((m) => m.Pr
 
 async function boot() {
   initTheme();
+  initOnlinePresence();
   showSplash();
 
-  // 1. Check if we already have persistent auth restored from store
-  const existingState = getState();
-  const hasCachedSession = Boolean(existingState.user && existingState.profile);
+  const existing = getState();
+  const hasCached = Boolean(existing.user && existing.profile);
 
-  if (hasCachedSession) {
-    setSoundEnabled(existingState.profile.sound_enabled !== false);
-    startLifeTicker();
-    // Start routing immediately into the current hash or home
+  if (hasCached) {
+    setSoundEnabled(existing.profile.sound_enabled !== false);
     router.start('home');
-
-    // Background verify and refresh profile
-    loadProfile().catch((e) => console.warn('[boot] background loadProfile:', e));
+    loadProfile().catch(() => {});
   }
 
-  // 2. React to auth state changes (sign-in, token refresh, OAuth callback, sign-out)
   onAuthStateChange(async (event, session) => {
     if (event === 'SIGNED_OUT') {
-      stopLifeTicker();
       clearSession();
       router.resetHistory();
       router.navigate('auth', {}, { replace: true });
@@ -61,7 +57,6 @@ async function boot() {
       const profile = await loadProfile();
       if (profile) {
         setSoundEnabled(profile.sound_enabled !== false);
-        startLifeTicker();
         if (window.location.hash.includes('/auth') || !window.location.hash) {
           router.navigate('home', {}, { replace: true });
         }
@@ -69,33 +64,24 @@ async function boot() {
     }
   });
 
-  // 3. If no cached session was present, await Supabase getSession (handles Google OAuth redirect)
-  if (!hasCachedSession) {
+  if (!hasCached) {
     let session = null;
     try {
       session = await Promise.race([
         getSession(),
-        new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2200)),
       ]);
-    } catch (e) {
-      console.warn('[boot] getSession timed out or failed:', e);
-    }
+    } catch {}
 
     if (session?.user) {
-      try {
-        const profile = await loadProfile();
-        if (profile) {
-          setSoundEnabled(profile.sound_enabled !== false);
-          startLifeTicker();
-          router.start('home');
-          return;
-        }
-      } catch (e) {
-        console.warn('[boot] loadProfile error:', e);
+      const profile = await loadProfile().catch(() => null);
+      if (profile) {
+        setSoundEnabled(profile.sound_enabled !== false);
+        router.start('home');
+        return;
       }
     }
 
-    // No session available: route to auth
     clearSession();
     router.start('auth');
   }
@@ -105,62 +91,26 @@ function showSplash() {
   const app = document.getElementById('app');
   app.innerHTML = `
     <div class="splash">
-      <img src="/brand/logo.png" alt="TeSiMok" style="width:105px;height:105px;object-fit:contain;margin-bottom:12px;filter:drop-shadow(0 8px 18px rgba(0,0,0,0.18));" />
-      <div class="splash__logo">TeSiMok</div>
       <div class="spinner"></div>
-      <p class="splash__msg">Menyiapkan permainan...</p>
+      <p class="t-body">Memuat TeSiMok</p>
     </div>`;
 }
 
-// ============================================================
-// Global guards
-// ============================================================
-
-// Block context menu, copy, drag, and text selection globally
-document.addEventListener('contextmenu', (e) => {
-  if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
-    e.preventDefault();
-  }
+document.addEventListener('dragstart', (e) => {
+  if (e.target.tagName === 'IMG') e.preventDefault();
 });
-
-document.addEventListener('copy', (e) => {
-  if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
-    e.preventDefault();
-  }
-});
-
-document.addEventListener('dragstart', (e) => e.preventDefault());
-
-document.addEventListener('selectstart', (e) => {
-  if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
-    e.preventDefault();
-  }
-});
-
-// Block browser zoom shortcuts during gameplay
-document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && ['+', '-', '='].includes(e.key)) {
-    if (document.querySelector('.game, .arena')) e.preventDefault();
-  }
-});
-
-// Never leave a page-close during a battle without settling silently
-window.addEventListener('beforeunload', () => {
-  stopLifeTicker();
-});
-
-// Expose a tiny debug surface in development only
-if (import.meta.env.DEV) {
-  window.__TESIMOK__ = { getState, router };
-}
 
 boot().catch((err) => {
   console.error('[TeSiMok] Boot failed:', err);
   const app = document.getElementById('app');
-  app.innerHTML = `
-    <div class="splash">
-      <div class="splash__logo">TeSiMok</div>
-      <p class="splash__msg">Gagal memuat aplikasi.</p>
-      <p class="splash__msg" style="opacity:0.6;font-size:12px">${err.message}</p>
-    </div>`;
+  if (app) {
+    app.textContent = '';
+    const box = document.createElement('div');
+    box.className = 'splash';
+    const msg = document.createElement('p');
+    msg.className = 't-body';
+    msg.textContent = `Gagal memuat aplikasi: ${err?.message || 'Kesalahan tidak diketahui'}`;
+    box.appendChild(msg);
+    app.appendChild(box);
+  }
 });

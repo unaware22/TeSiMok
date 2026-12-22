@@ -1,0 +1,1034 @@
+/**
+ * screens/ranked.js — Halaman Ranked 1v1 (Sistem Bintang + Mobile Legends Style Post-Match)
+ * - Match #1 & #2: warm-up bot fallback allowed if no human opponent joins within 5.5s
+ * - Match #3+: strict real-player online matchmaking ONLY (no bot fallback!)
+ * - Independent 1v1 Duel Arena: your sticker advances ONLY when YOU answer;
+ *   opponent's sticker advances ONLY when THE OPPONENT answers!
+ * - MLBB-style Post-Match Screen: Center Rank Banner + Star-Raising Point (0/100 -> +1 Bonus Star)
+ *   + Protection Point (0/120 -> blocks star loss on defeat) + 1-Star floor protection.
+ */
+import { el, mount } from '../lib/dom.js';
+import { initAudio, sfx } from '../lib/audio.js';
+import { triggerCorrectEffect, triggerWrongEffect, triggerRankUpCeremony, triggerStarChangeEffect, animateScoreValue } from '../lib/effects.js';
+import { mountShell, renderAvatarImg } from '../components/shell.js';
+import { IconPlay, IconStar, IconRanked, RankEmblem } from '../components/icons.js';
+import { Button, Spinner, EmptyState, confirmDialog, toast } from '../components/primitives.js';
+import {
+  joinQueue, cancelQueue, getBattleState, fetchBattleQuestions,
+  submitBattleAnswer, settleBattle, watchBattle, watchMatchmaking,
+  fetchOpponent, recordBattleResult,
+} from '../services/battle.js';
+import { fetchRankedLeaderboard } from '../services/leaderboard.js';
+import { pickModeQuestions, formatOptionText } from '../services/stages.js';
+import { resolveKnownCensorBoxes, detectMemeTextBoxes, mountCensorBoxes } from '../lib/text-censor.js';
+import { STAR_RAISING_MAX, PROTECTION_MAX } from '../services/fallback-data.js';
+import { getOnlineCount } from '../services/presence.js';
+import {
+  RANK_TIERS,
+  getRankTier,
+  getProfileStars,
+  getRankProgress,
+  BATTLE_DURATION_SECONDS,
+  MATCH_POLL_INTERVAL_MS,
+} from '../config/game.js';
+import { formatNumber } from '../lib/format.js';
+import { getState, applyProfile } from '../state/store.js';
+
+const LETTERS = ['A', 'B', 'C', 'D'];
+
+export function RankedScreen() {
+  let isMounted = true;
+  let rankedEntries = [];
+  let loadingBoard = true;
+
+  const match = {
+    view: 'hub', // 'hub' | 'searching' | 'arena' | 'result'
+    battleId: null,
+    role: null,
+    myId: null,
+    opponent: null,
+    questions: [],
+    myIndex: 0,
+    oppIndex: 0,
+    myScore: 0,
+    oppScore: 0,
+    myCorrect: 0,
+    oppCorrect: 0,
+    oppAnsweredCount: 0,
+    streak: 0,
+    maxStreak: 0,
+    locked: false,
+    endsAt: null,
+    clockId: null,
+    searchSec: 0,
+    searchTickId: null,
+    unsubBattle: null,
+    unsubMatch: null,
+    pollId: null,
+    botTimer: null,
+    oppRevealTimer: null,
+    settled: false,
+    finished: false,
+    allowWarmupBot: false,
+  };
+
+  renderHub();
+  loadLeaderboard();
+
+  async function loadLeaderboard() {
+    try {
+      const data = await fetchRankedLeaderboard(50);
+      if (!isMounted) return;
+      rankedEntries = data;
+    } catch (err) {
+      console.warn('[ranked] board error:', err);
+    } finally {
+      if (isMounted) {
+        loadingBoard = false;
+        if (match.view === 'hub') renderHub();
+      }
+    }
+  }
+
+  // ============================================================
+  // 1. RANKED HUB (Clean Square Emblem + Play + 5 Tiers + 1-10 Scrollable Leaderboard)
+  // ============================================================
+
+  function renderHub() {
+    if (!isMounted) return;
+    match.view = 'hub';
+    const { profile } = getState();
+    const myId = profile?.id;
+    const myStars = getProfileStars(profile);
+    const prog = getRankProgress(myStars);
+    const myTier = prog.tier;
+
+    mountShell({
+      activeId: 'ranked',
+      profile,
+      children: [
+          el('div', { class: 'split-page' },
+            // LEFT / TOP: Large Rank Emblem Square + Play Button Below + 5 Rank Tiers
+            el('section', { class: 'hero-square-wrap', 'aria-label': 'Mulai duel ranked 1v1' },
+              el('div', { class: 'ranked-square' },
+                el('div', { class: 'ranked-square__top' },
+                  el('span', { class: 'ranked-square__tier' }, 'Rank saat ini'),
+                  el('span', { class: 'ranked-square__stars' },
+                    IconStar({ size: 15, color: '#F5C451' }),
+                    el('span', {}, `${formatNumber(myStars)}`),
+                  ),
+                ),
+
+                el('div', { class: 'ranked-square__center' },
+                  el('div', { class: `ranked-emblem-stage ranked-emblem-stage--${myTier.id}` },
+                    RankEmblem({ tierId: myTier.id, size: 118 }),
+                  ),
+                  el('div', { class: 't-center', style: { width: '100%' } },
+                    el('div', { style: { fontSize: '24px', fontWeight: '600', color: '#F7F4EE', letterSpacing: '-0.015em' } }, myTier.name),
+                    el('div', { style: { fontSize: '12.5px', color: 'rgba(247,244,238,0.68)', marginTop: '4px' } },
+                      prog.nextTier
+                        ? `${formatNumber(myStars)} / ${prog.nextTier.minStars} bintang menuju ${prog.nextTier.name}`
+                        : 'Peringkat tertinggi · King Rongawi',
+                    ),
+                    el('div', { class: 'ranked-star-bar' },
+                      el('div', { class: 'ranked-star-bar__fill', style: { width: `${prog.percent}%` } }),
+                    ),
+                  ),
+                ),
+              ),
+
+              Button({
+                label: 'Play',
+                variant: 'primary',
+                size: 'lg',
+                block: true,
+                class: 'btn btn--primary btn--lg btn--block play-below-btn',
+                icon: IconPlay({ size: 18, color: '#FDFBF7' }),
+                onClick: startMatchmaking,
+              }),
+
+              el('div', { class: 'rank-tiers-strip', 'aria-label': 'Daftar 5 tingkatan rank' },
+                ...RANK_TIERS.map((tier) => {
+                  const isCurrent = tier.id === myTier.id;
+                  return el('div', { class: `rank-tier-cell${isCurrent ? ' rank-tier-cell--current' : ''}` },
+                    RankEmblem({ tierId: tier.id, size: 36 }),
+                    el('span', { class: 'rank-tier-cell__name' }, tier.name),
+                    el('span', { class: 'rank-tier-cell__rr' },
+                      IconStar({ size: 10, color: '#F5C451' }),
+                      el('span', {}, `${tier.minStars}+`),
+                    ),
+                  );
+                }),
+              ),
+            ),
+
+            // RIGHT / BOTTOM: Dedicated Ranked Leaderboard (1-10 visible, scroll for 11+)
+            el('section', { class: 'panel panel--flush', 'aria-label': 'Papan peringkat ranked' },
+              el('div', { class: 'panel__head' },
+                el('h1', { class: 'panel__title' }, 'Peringkat ranked'),
+                el('span', { class: 'panel__meta' }, '5 tingkat · 100 ★ King'),
+              ),
+
+              loadingBoard
+                ? Spinner()
+                : rankedEntries.length === 0
+                  ? EmptyState({
+                      title: 'Belum ada pemain ranked',
+                      text: 'Menang duel 1v1 untuk mengumpulkan bintang pertamamu',
+                    })
+                  : el('div', { class: 'lb-list' },
+                      el('div', { class: 'lb-header lb-grid--ranked' },
+                        el('span', {}, '#'),
+                        el('span', {}, 'Pemain'),
+                        el('span', { class: 'lb-col-hide-sm' }, 'Rank'),
+                        el('span', { style: { textAlign: 'right' } }, 'Bintang'),
+                      ),
+                      el('div', { class: 'lb-scroll', 'aria-label': 'Daftar peringkat ranked' },
+                        ...rankedEntries.slice(0, 50).map((entry, idx) => {
+                          const rank = idx + 1;
+                          const isMe = entry.userId === myId || entry.isMe;
+                          const stars = Number(entry.stars ?? 0);
+                          const tier = entry.tier || getRankTier(stars);
+                          return el('div', { class: `lb-row lb-grid--ranked${isMe ? ' lb-row--me' : ''}` },
+                            el('span', { class: `lb-rank${rank <= 3 ? ' lb-rank--top' : ''}` }, String(rank)),
+                            el('div', { class: 'lb-player' },
+                              el('span', { class: 'lb-avatar' },
+                                renderAvatarImg({
+                                  avatar_url: entry.avatarUrl,
+                                  avatar_emoji: entry.avatarEmoji,
+                                  display_name: entry.name,
+                                }),
+                              ),
+                              el('div', { class: 'grow' },
+                                el('div', { class: 'row gap-2' },
+                                  el('span', { class: 'lb-name' }, entry.name),
+                                  isMe ? el('span', { class: 'tag tag--accent' }, 'Kamu') : null,
+                                ),
+                                el('div', { class: 'lb-sub lb-sub-sm-only row gap-1' },
+                                  RankEmblem({ tierId: tier.id, size: 15 }),
+                                  el('span', {}, tier.name),
+                                ),
+                              ),
+                            ),
+                            el('span', { class: 'rank-badge-inline lb-col-hide-sm' },
+                              RankEmblem({ tierId: tier.id, size: 22 }),
+                              el('span', {}, tier.name),
+                            ),
+                            el('span', { class: 'lb-num lb-stars' },
+                              IconStar({ size: 13, color: '#F5C451' }),
+                              el('span', {}, formatNumber(stars)),
+                            ),
+                          );
+                        }),
+                      ),
+                    ),
+            ),
+          ),
+      ],
+    });
+  }
+
+  // ============================================================
+  // 2. LIVE 1v1 MATCHMAKING (Bot ONLY for Match #1 & #2; Match #3+ Real Players Only!)
+  // ============================================================
+
+  async function startMatchmaking() {
+    const { user, profile } = getState();
+    const totalPlayed = (profile?.ranked_wins || 0) + (profile?.ranked_losses || 0) + (profile?.ranked_draws || 0);
+    // Warm-up bot allowed ONLY for the player's 1st & 2nd Ranked match; match #3+ strictly PvP!
+    match.allowWarmupBot = totalPlayed < 2;
+
+    match.myId = user?.id || profile?.id || 'player-local-123';
+    match.battleId = null;
+    match.role = null;
+    match.finished = false;
+    match.settled = false;
+    match.myScore = 0;
+    match.oppScore = 0;
+    match.myCorrect = 0;
+    match.oppCorrect = 0;
+    match.oppAnsweredCount = 0;
+    match.streak = 0;
+    match.maxStreak = 0;
+    match.myIndex = 0;
+    match.oppIndex = 0;
+    match.searchSec = 0;
+    initAudio();
+
+    renderSearching();
+
+    match.searchTickId = setInterval(() => {
+      match.searchSec += 1;
+      const elTimer = document.getElementById('search-elapsed');
+      if (elTimer) {
+        const m = String(Math.floor(match.searchSec / 60)).padStart(2, '0');
+        const s = String(match.searchSec % 60).padStart(2, '0');
+        elTimer.textContent = `${m}:${s}`;
+      }
+    }, 1000);
+
+    try {
+      const { battleId, role, matched } = await joinQueue();
+      if (!isMounted || match.view !== 'searching') return;
+      match.battleId = battleId;
+      match.role = role;
+
+      if (matched) {
+        onMatchedRealPlayer();
+        return;
+      }
+
+      match.unsubMatch = watchMatchmaking(battleId, () => onMatchedRealPlayer());
+      match.pollId = setInterval(async () => {
+        try {
+          const snap = await getBattleState(battleId);
+          if (snap.opponent_joined && snap.status !== 'waiting') {
+            onMatchedRealPlayer();
+          }
+        } catch {}
+      }, MATCH_POLL_INTERVAL_MS);
+
+      // Only for 1st/2nd Ranked match ever: fallback to warm-up bot if no human joins in 5.5s
+      if (match.allowWarmupBot) {
+        match.botTimer = setTimeout(() => {
+          if (isMounted && match.view === 'searching') {
+            const id = match.battleId;
+            const r = match.role;
+            cleanupRealtime();
+            if (id && r === 'player_a') cancelQueue(id).catch(() => {});
+            startWarmupOpponent();
+          }
+        }, 5500);
+      }
+    } catch (err) {
+      console.warn('[ranked] matchmaking queue info:', err.message);
+      if (match.allowWarmupBot) {
+        // Match #1 & #2 warm-up fallback when queue RPC is unavailable
+        match.botTimer = setTimeout(() => {
+          if (isMounted && match.view === 'searching') {
+            startWarmupOpponent();
+          }
+        }, 3200);
+      } else {
+        // Match #3+: NEVER spawn a bot — inform player clearly and keep waiting/retry queue
+        const statusEl = document.getElementById('search-status-note');
+        if (statusEl) {
+          statusEl.textContent = 'Antrean pemain asli belum aktif di server. Pastikan sudah login/Anonymous Auth aktif di Supabase, atau tunggu lawan lain masuk.';
+        }
+      }
+    }
+  }
+
+  function renderSearching() {
+    match.view = 'searching';
+    const { profile } = getState();
+    const myStars = getProfileStars(profile);
+    const myTier = getRankTier(myStars);
+
+    mountShell({
+      activeId: 'ranked',
+      profile,
+      narrow: true,
+      children: [
+          el('div', { class: 'panel stack gap-5', style: { maxWidth: '460px', margin: '32px auto 0', textAlign: 'center', alignItems: 'center' } },
+            el('div', { class: 'spinner' }),
+            el('div', { class: 'stack gap-1' },
+              el('h1', { class: 't-section-title', style: { fontSize: '20px' } }, 'Mencari lawan ranked 1v1'),
+              el('p', { class: 't-body', id: 'search-status-note' },
+                match.allowWarmupBot
+                  ? `Mencocokkan lawan di ${myTier.name} (${formatNumber(myStars)} bintang)`
+                  : `Menunggu pemain asli di ${myTier.name} (${getOnlineCount()} pemain online)`),
+            ),
+            el('div', { class: 't-mono', id: 'search-elapsed', style: { fontSize: '18px', fontWeight: '500', color: 'var(--text-secondary)' } }, '00:00'),
+            el('div', { style: { width: '100%', maxWidth: '260px' } },
+              Button({
+                label: 'Batalkan',
+                variant: 'ghost',
+                block: true,
+                onClick: async () => {
+                  const id = match.battleId;
+                  const role = match.role;
+                  cleanupRealtime();
+                  if (id && role === 'player_a') cancelQueue(id).catch(() => {});
+                  renderHub();
+                },
+              }),
+            ),
+          ),
+        ],
+    });
+  }
+
+  async function onMatchedRealPlayer() {
+    cleanupRealtime();
+    if (!isMounted || match.finished) return;
+
+    try {
+      const snap = await getBattleState(match.battleId);
+      match.endsAt = snap.ends_at;
+      match.opponent = await fetchOpponent(match.battleId, match.myId);
+      match.questions = await fetchBattleQuestions(match.battleId);
+      if (!match.questions?.length) {
+        match.questions = await pickModeQuestions('censored_text', 24);
+      }
+
+      sfx.battleStart();
+      toast('Lawan ditemukan', 'ok', 1500);
+      renderArena();
+      watchLiveBattle();
+      startClock();
+      renderMyQuestion();
+      renderOppQuestion();
+    } catch (err) {
+      toast(err.message || 'Gagal memulai pertandingan', 'bad');
+      renderHub();
+    }
+  }
+
+  async function startWarmupOpponent() {
+    if (!isMounted || match.finished) return;
+    cleanupRealtime();
+    const myStars = getProfileStars(getState().profile);
+    const pool = [
+      { id: 'bot', display_name: 'Raka Wibowo', avatar_url: null, avatar_emoji: 'preset:shades', rank_stars: Math.max(0, myStars + 1) },
+      { id: 'bot', display_name: 'Dika Pratama', avatar_url: null, avatar_emoji: 'preset:fox', rank_stars: Math.max(0, myStars + 2) },
+      { id: 'bot', display_name: 'Aulia Kirana', avatar_url: null, avatar_emoji: 'preset:cat', rank_stars: Math.max(0, myStars) },
+    ];
+    match.opponent = pool[Math.floor(Math.random() * pool.length)];
+    match.endsAt = new Date(Date.now() + BATTLE_DURATION_SECONDS * 1000).toISOString();
+    match.questions = await pickModeQuestions('censored_text', 24);
+
+    sfx.battleStart();
+    renderArena();
+    startClock();
+    renderMyQuestion();
+    renderOppQuestion();
+    runSimulatedOpponent();
+  }
+
+  function advanceOpponent(isCorrect) {
+    if (match.finished || !isMounted) return;
+    match.oppAnsweredCount += 1;
+    addDot('opp-dots', isCorrect);
+    updateScores();
+
+    // Briefly reveal opponent's current sticker before advancing ONLY opponent's question!
+    const oppBox = document.getElementById('opp-frag-box');
+    const oppPanel = document.getElementById('opp-duel-panel');
+    if (oppBox) {
+      oppBox.querySelectorAll('.censor-box').forEach((b) => b.classList.add('censor-box--hidden'));
+    }
+    if (oppPanel) {
+      oppPanel.classList.remove('duel-panel--opp-hit', 'duel-panel--opp-miss');
+      void oppPanel.offsetWidth;
+      oppPanel.classList.add(isCorrect ? 'duel-panel--opp-hit' : 'duel-panel--opp-miss');
+      setTimeout(() => oppPanel.classList.remove('duel-panel--opp-hit', 'duel-panel--opp-miss'), 480);
+    }
+
+    clearTimeout(match.oppRevealTimer);
+    match.oppRevealTimer = setTimeout(() => {
+      if (match.finished || !isMounted) return;
+      match.oppIndex += 1;
+      renderOppQuestion();
+    }, 520);
+  }
+
+  function runSimulatedOpponent() {
+    const tick = () => {
+      if (match.finished || !isMounted) return;
+      const remaining = (new Date(match.endsAt).getTime() - Date.now()) / 1000;
+      if (remaining <= 0) return;
+
+      const right = Math.random() < 0.58;
+      if (right) {
+        match.oppScore += 100 + Math.floor(Math.random() * 20);
+        match.oppCorrect += 1;
+      }
+      advanceOpponent(right);
+      match.botTimer = setTimeout(tick, 3100 + Math.random() * 2500);
+    };
+    match.botTimer = setTimeout(tick, 2800 + Math.random() * 1400);
+  }
+
+  function watchLiveBattle() {
+    match.unsubBattle = watchBattle(match.battleId, {
+      onBattle: (row) => {
+        if (!row) return;
+        const iAmA = row.player_a === match.myId;
+        const prevOppCorrect = match.oppCorrect;
+        match.myScore = iAmA ? row.score_a : row.score_b;
+        match.oppScore = iAmA ? row.score_b : row.score_a;
+        match.myCorrect = iAmA ? row.correct_a : row.correct_b;
+        match.oppCorrect = iAmA ? row.correct_b : row.correct_a;
+        updateScores();
+        // Fallback sync if oppCorrect advanced without onAnswer event arriving first
+        if (match.oppCorrect > prevOppCorrect && match.oppIndex < match.oppCorrect) {
+          advanceOpponent(true);
+        }
+        if (row.status === 'finished' && !match.finished) finalizeBattle(row);
+      },
+      onAnswer: (ansRow) => {
+        if (!ansRow || ansRow.user_id === match.myId) return;
+        advanceOpponent(Boolean(ansRow.is_correct));
+      },
+    });
+  }
+
+  // ============================================================
+  // 3. 1v1 DUEL ARENA (Independent My Sticker vs Opponent Sticker!)
+  // ============================================================
+
+  function renderArena() {
+    match.view = 'arena';
+    const me = getState().profile;
+    const opp = match.opponent || { display_name: 'Lawan', rank_stars: 0 };
+    const oppStars = getProfileStars(opp);
+
+    mount(
+      el('div', { class: 'arena-frame' },
+        el('div', { class: 'row-between' },
+          el('div', { class: 'row gap-2' },
+            RankEmblem({ tierId: getRankTier(getProfileStars(me)).id, size: 22 }),
+            el('span', { style: { fontSize: '15px', fontWeight: '500' } }, 'Ranked 1v1'),
+          ),
+          el('div', { class: 'row gap-3' },
+            el('span', { class: 't-mono', id: 'arena-clock', style: { fontSize: '16px', fontWeight: '500' } }, `${BATTLE_DURATION_SECONDS}d`),
+            Button({
+              label: 'Menyerah',
+              variant: 'ghost',
+              size: 'sm',
+              onClick: async () => {
+                const ok = await confirmDialog({
+                  title: 'Menyerah dari duel',
+                  body: 'Pertandingan akan diakhiri dan dianggap kalah',
+                  confirmLabel: 'Menyerah',
+                  cancelLabel: 'Lanjut duel',
+                  danger: true,
+                });
+                if (ok) finalizeBattle(null, true);
+              },
+            }),
+          ),
+        ),
+
+        el('div', { class: 'progress' },
+          el('div', { class: 'progress__fill', id: 'arena-progress', style: { transform: 'scaleX(1)' } }),
+        ),
+
+        el('div', { class: 'arena-split arena-split--vertical' },
+          // TOP: Opponent compact live card (advances ONLY when OPPONENT answers!)
+          el('div', { class: 'duel-panel duel-panel--opp-top', id: 'opp-duel-panel' },
+            el('div', { class: 'duel-opp-main' },
+              el('div', { class: 'duel-opp-head' },
+                el('div', { class: 'row gap-2' },
+                  el('span', { class: 'lb-avatar' }, renderAvatarImg(opp)),
+                  el('div', {},
+                    el('div', { class: 'row gap-2' },
+                      el('span', { style: { fontSize: '14px', fontWeight: '600' } }, opp.display_name || 'Lawan'),
+                      el('span', { class: 'tag' }, 'Lawan'),
+                    ),
+                    el('div', { class: 't-meta t-mono row gap-2', style: { marginTop: '2px' } },
+                      el('span', { id: 'opp-q-badge' }, 'Soal 1'),
+                      el('span', { class: 'row gap-1' },
+                        IconStar({ size: 11, color: '#F5C451' }),
+                        el('span', {}, `${formatNumber(oppStars)}`),
+                      ),
+                    ),
+                  ),
+                ),
+                el('div', { class: 'duel-score-pill' },
+                  el('span', { class: 't-meta' }, 'Skor'),
+                  el('span', { class: 't-mono', id: 'opp-score', style: { fontSize: '18px', fontWeight: '600' } }, '0'),
+                ),
+              ),
+              el('div', { class: 'duel-dots', id: 'opp-dots' }),
+            ),
+            el('div', { class: 'duel-opp-preview' },
+              el('div', { class: 'duel-frag__box duel-frag__box--opp', id: 'opp-frag-box' },
+                el('img', { id: 'opp-frag', alt: 'Stiker lawan' }),
+              ),
+            ),
+          ),
+
+          // BOTTOM: Your main interactive duel stage (advances ONLY when YOU answer)
+          el('div', { class: 'duel-panel duel-panel--me' },
+            el('div', { class: 'row-between' },
+              el('div', { class: 'row gap-2' },
+                el('span', { class: 'lb-avatar' }, renderAvatarImg(me)),
+                el('div', {},
+                  el('div', { class: 'row gap-2' },
+                    el('span', { style: { fontSize: '14px', fontWeight: '600' } }, me?.display_name || 'Kamu'),
+                    el('span', { class: 'tag tag--accent' }, 'Kamu'),
+                  ),
+                  el('div', { class: 't-meta t-mono', id: 'my-q-badge', style: { marginTop: '2px' } }, 'Soal 1'),
+                ),
+              ),
+              el('div', { class: 'duel-score-pill duel-score-pill--me' },
+                el('span', { class: 't-meta' }, 'Skor'),
+                el('span', { class: 't-mono', id: 'my-score', style: { fontSize: '20px', fontWeight: '600', color: 'var(--accent)' } }, '0'),
+              ),
+            ),
+            el('div', { class: 'duel-frag duel-frag--me' },
+              el('div', { class: 'duel-frag__box', id: 'my-frag-box' },
+                el('img', { id: 'my-frag', alt: 'Stiker duel kamu' }),
+              ),
+            ),
+            el('div', { class: 'duel-opts', id: 'my-opts' }),
+            el('div', { class: 'duel-dots', id: 'my-dots' }),
+          ),
+        ),
+      ),
+    );
+  }
+
+  function applyStickerToBox(q, imgEl, boxEl) {
+    if (!q || !imgEl || !boxEl) return;
+    const imgUrl = q.full_image_url || q.blank_image_url || q.imageUrl;
+    const knownBoxes = resolveKnownCensorBoxes(q);
+    imgEl.src = imgUrl;
+
+    if (knownBoxes) {
+      imgEl.style.visibility = 'visible';
+      mountCensorBoxes(boxEl, knownBoxes);
+    } else {
+      imgEl.style.visibility = 'hidden';
+      const runDetect = () => {
+        mountCensorBoxes(boxEl, detectMemeTextBoxes(imgEl));
+        imgEl.style.visibility = 'visible';
+      };
+      if (imgEl.complete && imgEl.naturalWidth > 0) runDetect();
+      else imgEl.addEventListener('load', runDetect, { once: true });
+    }
+  }
+
+  function renderMyQuestion() {
+    if (match.finished || !match.questions.length) return;
+    const q = match.questions[match.myIndex % match.questions.length];
+    if (!q) return;
+
+    match.locked = false;
+    const badge = document.getElementById('my-q-badge');
+    if (badge) badge.textContent = `Soal ${match.myIndex + 1}`;
+
+    applyStickerToBox(q, document.getElementById('my-frag'), document.getElementById('my-frag-box'));
+
+    const host = document.getElementById('my-opts');
+    if (!host) return;
+    host.replaceChildren(
+      ...(q.options || []).map((opt, idx) =>
+        el('button', {
+          class: 'duel-opt',
+          type: 'button',
+          dataset: { value: opt },
+          onClick: (e) => submitChoice(q, opt, e.currentTarget),
+        },
+          el('span', { class: 'keycap' }, LETTERS[idx]),
+          el('span', {}, opt),
+        ),
+      ),
+    );
+  }
+
+  function renderOppQuestion() {
+    if (match.finished || !match.questions.length) return;
+    const q = match.questions[match.oppIndex % match.questions.length];
+    if (!q) return;
+
+    const badge = document.getElementById('opp-q-badge');
+    if (badge) badge.textContent = `Soal ${match.oppIndex + 1}`;
+
+    applyStickerToBox(q, document.getElementById('opp-frag'), document.getElementById('opp-frag-box'));
+  }
+
+  async function submitChoice(q, choice, btn) {
+    if (match.locked || match.finished) return;
+    match.locked = true;
+
+    const correctLower = formatOptionText(q.correct_answer).toLowerCase();
+    const isCorrect = formatOptionText(choice).toLowerCase() === correctLower;
+
+    document.querySelectorAll('#my-opts .duel-opt').forEach((b) => {
+      b.disabled = true;
+      const valLower = formatOptionText(b.dataset.value).toLowerCase();
+      if (valLower === correctLower) b.classList.add('duel-opt--correct');
+      else if (b === btn && !isCorrect) b.classList.add('duel-opt--wrong');
+    });
+
+    // Reveal ONLY your own uncensored sticker (opponent's sticker stays untouched!)
+    const myBox = document.getElementById('my-frag-box');
+    if (myBox) {
+      myBox.querySelectorAll('.censor-box').forEach((b) => b.classList.add('censor-box--hidden'));
+    }
+
+    const myPanel = document.querySelector('.duel-panel--me');
+    const myScoreEl = document.getElementById('my-score');
+    if (isCorrect) {
+      const prevScore = match.myScore;
+      match.streak += 1;
+      match.maxStreak = Math.max(match.maxStreak, match.streak);
+      match.myCorrect += 1;
+      const pts = 100 + Math.max(0, match.streak - 1) * 20;
+      match.myScore += pts;
+      sfx.correct(match.streak);
+      triggerCorrectEffect(btn, pts, match.streak, myPanel);
+      animateScoreValue(myScoreEl, prevScore, match.myScore, '');
+    } else {
+      const prevStreak = match.streak;
+      match.streak = 0;
+      sfx.wrong();
+      triggerWrongEffect(btn, myPanel, 'Salah', prevStreak);
+    }
+
+    addDot('my-dots', isCorrect);
+
+    if (match.battleId && match.opponent?.id !== 'bot') {
+      try {
+        const res = await submitBattleAnswer(match.battleId, q.id, choice);
+        match.myScore = res.my_score;
+        match.myCorrect = res.my_correct;
+        updateScores();
+      } catch {}
+    }
+
+    setTimeout(() => {
+      if (match.finished) return;
+      match.myIndex += 1;
+      renderMyQuestion(); // ONLY your question advances!
+    }, isCorrect ? 520 : 850);
+  }
+
+  function addDot(id, ok) {
+    const host = document.getElementById(id);
+    if (!host) return;
+    if (host.children.length >= 16) host.removeChild(host.firstChild);
+    host.appendChild(el('span', { class: `duel-dot${ok ? ' duel-dot--ok' : ' duel-dot--bad'}` }));
+  }
+
+  function updateScores() {
+    const myEl = document.getElementById('my-score');
+    const oppEl = document.getElementById('opp-score');
+    if (myEl) myEl.textContent = formatNumber(match.myScore);
+    if (oppEl) oppEl.textContent = formatNumber(match.oppScore);
+  }
+
+  function startClock() {
+    const endMs = new Date(match.endsAt).getTime();
+    const tick = () => {
+      if (match.finished || !isMounted) return;
+      const rem = Math.max(0, (endMs - Date.now()) / 1000);
+      const clock = document.getElementById('arena-clock');
+      const bar = document.getElementById('arena-progress');
+      if (clock) clock.textContent = `${Math.ceil(rem)}d`;
+      if (bar) {
+        bar.style.transform = `scaleX(${Math.max(0, rem / BATTLE_DURATION_SECONDS)})`;
+        if (rem <= 10) bar.className = 'progress__fill progress__fill--bad';
+      }
+      if (rem <= 0) {
+        finalizeBattle();
+        return;
+      }
+      match.clockId = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  // ============================================================
+  // 4. MOBILE LEGENDS-STYLE POST-MATCH RESULT SCREEN
+  //    (Center Heraldic Rank Banner + Star-Raising Point + Protection Point)
+  // ============================================================
+
+  async function finalizeBattle(serverRow = null, forfeited = false) {
+    if (match.settled) return;
+    match.settled = true;
+    match.finished = true;
+    cleanupRealtime();
+
+    const isBot = match.opponent?.id === 'bot';
+    if (!isBot && match.battleId) {
+      try { await settleBattle(match.battleId); } catch {}
+    }
+
+    const prevStars = getProfileStars(getState().profile);
+    const prevTier = getRankTier(prevStars);
+
+    const iWon = forfeited
+      ? false
+      : (serverRow?.winner ? serverRow.winner === match.myId : match.myScore > match.oppScore);
+    const isDraw = forfeited ? false : (match.myScore === match.oppScore);
+
+    const rec = await recordBattleResult({
+      myScore: match.myScore,
+      oppScore: match.oppScore,
+      won: iWon,
+      isDraw,
+      myCorrect: match.myCorrect,
+      maxStreak: match.maxStreak,
+    }).catch(() => null);
+
+    if (rec?.profile) applyProfile(rec.profile);
+
+    const newStars = rec?.newStars ?? prevStars;
+    const actualDelta = rec?.starDelta ?? 0;
+    const bonusStars = rec?.bonusStars ?? 0;
+    const newTier = getRankTier(newStars);
+    const didRankUp = newTier.minStars > prevTier.minStars;
+
+    const prevRaising = rec?.prevRaising ?? 0;
+    const newRaising = rec?.newRaising ?? 0;
+    const gainedRaising = rec?.gainedRaising ?? 0;
+    const raisingBreakdown = rec?.raisingBreakdown ?? [];
+
+    const prevProtection = rec?.prevProtection ?? 0;
+    const newProtection = rec?.newProtection ?? 0;
+    const gainedProtection = rec?.gainedProtection ?? 0;
+    const protectionTriggered = Boolean(rec?.protectionTriggered);
+    const protectedAtOne = Boolean(rec?.protectedAtOne);
+
+    if (didRankUp) {
+      setTimeout(() => {
+        triggerRankUpCeremony({ fromTier: prevTier, toTier: newTier, stars: newStars });
+      }, 1450);
+    }
+
+    const raisingStartPct = Math.min(100, Math.round((prevRaising / STAR_RAISING_MAX) * 100));
+    const raisingEndPct = Math.min(100, Math.round((newRaising / STAR_RAISING_MAX) * 100));
+    const protStartPct = Math.min(100, Math.round((prevProtection / PROTECTION_MAX) * 100));
+    const protEndPct = Math.min(100, Math.round((newProtection / PROTECTION_MAX) * 100));
+
+    match.view = 'result';
+    mount(
+      el('div', { class: 'ml-result-page' },
+        el('div', { class: 'ml-result-shell' },
+
+          // LEFT: Star-Raising Point (0/100 -> +1 Bonus Star)
+          el('section', { class: 'ml-meter-card', id: 'ml-raising-card' },
+            el('div', { class: 'ml-meter-head' },
+              el('span', { class: 'ml-meter-icon ml-meter-icon--star' }, IconStar({ size: 22, color: '#F5C451' })),
+              el('div', { class: 'grow' },
+                el('div', { class: 'ml-meter-title' }, 'Star-Raising Point'),
+                el('div', { class: 'ml-meter-nums' },
+                  el('span', { class: 't-mono', id: 'ml-raising-frac' }, `${prevRaising}/${STAR_RAISING_MAX}`),
+                  gainedRaising > 0 ? el('span', { class: 'ml-meter-gain' }, `+${gainedRaising}`) : null,
+                  el('span', { class: 't-mono t-meta', id: 'ml-raising-pct', style: { marginLeft: 'auto' } }, `${raisingStartPct}%`),
+                ),
+              ),
+            ),
+
+            el('div', { class: 'ml-meter-bar' },
+              el('div', {
+                class: 'ml-meter-bar__fill ml-meter-bar__fill--star',
+                id: 'ml-raising-fill',
+                style: { width: `${raisingStartPct}%` },
+              }),
+            ),
+
+            el('p', { class: 'ml-meter-desc' },
+              bonusStars > 0
+                ? `Penuh! Kamu mendapat +${bonusStars} bintang tambahan.`
+                : 'Capai 100% untuk mendapatkan 1 bintang tambahan.'),
+
+            raisingBreakdown.length > 0
+              ? el('div', { class: 'ml-breakdown' },
+                  ...raisingBreakdown.map((item, idx) =>
+                    el('div', {
+                      class: 'ml-breakdown__row ml-breakdown__row--anim',
+                      style: { animationDelay: `${200 + idx * 120}ms` },
+                    },
+                      el('span', {}, item.label),
+                      el('span', { class: 't-mono ml-breakdown__val' }, `+${item.pts}`),
+                    ),
+                  ),
+                )
+              : null,
+          ),
+
+          // CENTER: Heraldic Rank Banner (MLBB Centerpiece with Animated Star Gain / Burn)
+          el('section', { class: `ml-banner ml-banner--${newTier.id}` },
+            el('div', { class: `ml-outcome ml-outcome--${isDraw ? 'draw' : (iWon ? 'win' : 'lose')}` },
+              isDraw ? 'SERI' : (iWon ? 'KEMENANGAN' : 'KEKALAHAN'),
+            ),
+
+            el('div', { class: 'ml-duel-score t-mono' },
+              el('span', {}, `${formatNumber(match.myScore)}`),
+              el('span', { class: 't-meta' }, 'vs'),
+              el('span', { class: 't-meta' }, `${formatNumber(match.oppScore)}`),
+            ),
+
+            el('div', { class: `ml-banner__crest ranked-emblem-stage ranked-emblem-stage--${newTier.id}` },
+              RankEmblem({ tierId: newTier.id, size: 102 }),
+            ),
+
+            el('div', { class: 'ml-banner__rank' }, newTier.name),
+
+            el('div', {
+              class: `ml-star-change${actualDelta > 0 ? ' ml-star-change--up' : (actualDelta < 0 ? ' ml-star-change--down' : '')}`,
+              id: 'ml-star-pill',
+            },
+              el('span', { class: 'ml-star-change__icon', id: 'ml-star-icon' }, IconStar({ size: 24, color: '#F5C451' })),
+              el('span', { class: 'ml-star-change__total t-mono', id: 'ml-star-total' }, formatNumber(prevStars)),
+              el('span', { class: 'ml-star-change__delta t-mono', id: 'ml-star-delta', style: { opacity: '0' } },
+                actualDelta > 0
+                  ? `+${actualDelta}`
+                  : (actualDelta < 0 ? `${actualDelta}` : (protectionTriggered || protectedAtOne ? 'Aman' : '0'))),
+            ),
+
+            el('div', { class: 't-meta', style: { marginTop: '4px' } },
+              `Lawan: ${match.opponent?.display_name || 'Pemain'}`),
+          ),
+
+          // RIGHT: Protection Point (0/120 -> blocks -1 star on defeat)
+          el('section', { class: 'ml-meter-card', id: 'ml-prot-card' },
+            el('div', { class: 'ml-meter-head' },
+              el('span', { class: 'ml-meter-icon ml-meter-icon--shield' }, IconRanked({ size: 22, color: '#60A5FA' })),
+              el('div', { class: 'grow' },
+                el('div', { class: 'ml-meter-title' }, 'Protection Point'),
+                el('div', { class: 'ml-meter-nums' },
+                  el('span', { class: 't-mono', id: 'ml-prot-frac' }, `${prevProtection}/${PROTECTION_MAX}`),
+                  gainedProtection > 0 ? el('span', { class: 'ml-meter-gain ml-meter-gain--shield' }, `+${gainedProtection}`) : null,
+                  el('span', { class: 't-mono t-meta', id: 'ml-prot-pct', style: { marginLeft: 'auto' } }, `${protStartPct}%`),
+                ),
+              ),
+            ),
+
+            el('div', { class: 'ml-meter-bar' },
+              el('div', {
+                class: 'ml-meter-bar__fill ml-meter-bar__fill--shield',
+                id: 'ml-prot-fill',
+                style: { width: `${protStartPct}%` },
+              }),
+            ),
+
+            el('p', { class: 'ml-meter-desc' },
+              protectionTriggered
+                ? 'Protection Point aktif! Bintangmu tidak berkurang pada kekalahan ini.'
+                : protectedAtOne
+                  ? 'Bintang 1 terlindungi dan tidak bisa berkurang lagi.'
+                  : 'Capai 100% agar bintangmu tidak berkurang saat kalah.'),
+          ),
+        ),
+
+        // Bottom CTA row
+        el('div', { class: 'ml-result-actions' },
+          Button({
+            label: 'Cari lawan lagi',
+            variant: 'secondary',
+            size: 'lg',
+            onClick: () => startMatchmaking(),
+          }),
+          Button({
+            label: 'Lanjutkan',
+            variant: 'primary',
+            size: 'lg',
+            onClick: () => {
+              loadLeaderboard();
+              renderHub();
+            },
+          }),
+        ),
+      ),
+    );
+
+    // Choreographed Post-Match Animation Sequence (Meters -> Star Gain / Star Burn / Protection)
+    const animateMeterText = (fracId, pctId, fromVal, toVal, maxVal) => {
+      const fNode = document.getElementById(fracId);
+      const pNode = document.getElementById(pctId);
+      if (!fNode && !pNode) return;
+      const t0 = performance.now();
+      const dur = 680;
+      const step = (now) => {
+        const t = Math.min(1, (now - t0) / dur);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const cur = Math.round(fromVal + (toVal - fromVal) * eased);
+        if (fNode) fNode.textContent = `${cur}/${maxVal}`;
+        if (pNode) pNode.textContent = `${Math.min(100, Math.round((cur / maxVal) * 100))}%`;
+        if (t < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+
+    // Stage 1 (180ms): Star-Raising Point bar + counter animation + SFX
+    setTimeout(() => {
+      if (!isMounted || match.view !== 'result') return;
+      const rf = document.getElementById('ml-raising-fill');
+      const rc = document.getElementById('ml-raising-card');
+      if (rf) rf.style.width = `${bonusStars > 0 ? 100 : raisingEndPct}%`;
+      if (gainedRaising > 0) {
+        sfx.meterFill('star');
+        rc?.classList.add('ml-meter-card--pulse-star');
+        animateMeterText('ml-raising-frac', 'ml-raising-pct', prevRaising, bonusStars > 0 ? STAR_RAISING_MAX : newRaising, STAR_RAISING_MAX);
+        if (bonusStars > 0) {
+          setTimeout(() => {
+            if (rf) rf.style.width = `${raisingEndPct}%`;
+            animateMeterText('ml-raising-frac', 'ml-raising-pct', 0, newRaising, STAR_RAISING_MAX);
+          }, 720);
+        }
+      }
+    }, 180);
+
+    // Stage 2 (540ms): Protection Point bar + counter animation + SFX
+    setTimeout(() => {
+      if (!isMounted || match.view !== 'result') return;
+      const pf = document.getElementById('ml-prot-fill');
+      const pc = document.getElementById('ml-prot-card');
+      if (pf) pf.style.width = `${protEndPct}%`;
+      if (gainedProtection > 0) {
+        sfx.meterFill('shield');
+        pc?.classList.add('ml-meter-card--pulse-shield');
+        animateMeterText('ml-prot-frac', 'ml-prot-pct', prevProtection, newProtection, PROTECTION_MAX);
+      }
+    }, 540);
+
+    // Stage 3 (940ms): Center Star Gain (+1/+2★) OR Star Burn (-1★) OR Protected Shield!
+    setTimeout(() => {
+      if (!isMounted || match.view !== 'result') return;
+      const pill = document.getElementById('ml-star-pill');
+      const icon = document.getElementById('ml-star-icon');
+      const total = document.getElementById('ml-star-total');
+      const delta = document.getElementById('ml-star-delta');
+
+      if (total) total.textContent = formatNumber(newStars);
+      if (delta) delta.style.opacity = '1';
+
+      if (actualDelta > 0) {
+        pill?.classList.add('ml-star-anim--gain');
+        icon?.classList.add('ml-star-icon--pop');
+        sfx.starGain(actualDelta >= 2);
+        triggerStarChangeEffect(pill, actualDelta >= 2 ? 'bonus' : 'gain');
+      } else if (actualDelta < 0) {
+        pill?.classList.add('ml-star-anim--burn');
+        icon?.classList.add('ml-star-icon--burn');
+        sfx.starLose();
+        triggerStarChangeEffect(pill, 'burn');
+      } else if (protectionTriggered || protectedAtOne) {
+        pill?.classList.add('ml-star-anim--protected');
+        sfx.starProtected();
+        triggerStarChangeEffect(pill, 'protected');
+      } else if (iWon) {
+        sfx.battleEnd();
+      }
+    }, 940);
+  }
+
+  function cleanupRealtime() {
+    if (match.clockId) cancelAnimationFrame(match.clockId);
+    match.clockId = null;
+    clearInterval(match.pollId);
+    clearInterval(match.searchTickId);
+    clearTimeout(match.botTimer);
+    clearTimeout(match.oppRevealTimer);
+    match.pollId = null;
+    match.searchTickId = null;
+    match.botTimer = null;
+    match.oppRevealTimer = null;
+    match.unsubBattle?.();
+    match.unsubMatch?.();
+    match.unsubBattle = null;
+    match.unsubMatch = null;
+  }
+
+  return () => {
+    isMounted = false;
+    match.finished = true;
+    cleanupRealtime();
+  };
+}

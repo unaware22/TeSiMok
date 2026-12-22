@@ -1,65 +1,70 @@
 /**
  * services/fallback-data.js
- * Comprehensive fallback data and local storage manager.
- * Ensures the entire application works smoothly offline or when Supabase
- * tables/RPCs are not yet migrated.
+ * Local state & fallback datasets for TeSiMok:
+ * - Survival Leaderboard (Beranda)
+ * - Ranked 1v1 Leaderboard across 5 Rank Tiers (Ranked)
+ * - Muani Donation Leaderboard (Donasi)
+ * - 3 Sticker Mechanics Question Bank (Zoom 1/4, Teks Sensor, Video + Suara)
  */
+
+import { TEXTLESS_STICKER_FILES, STICKER_CENSOR_MAP } from '../lib/text-censor.js';
 
 export const DEFAULT_PROFILE = {
   id: 'player-local-123',
-  display_name: 'Player123',
-  avatar_emoji: '😎',
-  avatar_url: '/brand/avatar.webp',
-  coins: 500,
-  lives: 5,
-  max_lives: 5,
-  life_regen_at: new Date().toISOString(),
-  answer_keys: 2,
-  keys_reset_on: new Date().toISOString().slice(0, 10),
-  is_premium: false,
-  is_premium_active: false,
-  premium_tier: null,
-  premium_until: null,
-  daily_streak: 1,
-  last_daily_claim: null,
-  rating: 1000,
+  display_name: 'Pemain',
+  avatar_emoji: 'preset:shades',
+  avatar_url: null,
+  survival_best_score: 0,
+  survival_best_rounds: 0,
+  rank_stars: 0,
+  rating: 0,
+  star_raising_pts: 0,
+  protection_pts: 0,
   ranked_wins: 0,
   ranked_losses: 0,
   ranked_draws: 0,
-  total_score: 0,
-  stage_score: 0,
   battle_score: 0,
-  stages_cleared: 0,
-  total_stars: 0,
+  total_score: 0,
   sound_enabled: true,
-  haptics_enabled: true,
 };
 
-export const STAGE_FIXED_QUESTIONS = {
-  1: [1, 2, 4, 6, 7],     // jomok1, jomok2, jomok4, jomok6, jomok7
-  2: [8, 9, 10, 11, 12],  // jomok8, jomok9, jomok10, jomok11, jomok12
-  3: [13, 15, 16, 18, 23], // jomok13, jomok15, jomok16, jomok18, jomok24
-  4: [5, 17, 20, 21, 24], // jomok5, jomok17, jomok21, jomok22, jomok25
-  5: [14, 22, 25, 31, 32], // jomok14, jomok23, jomok26, jomok33, jomok34
-  6: [3, 29, 27, 28, 30], // jomok3, jomok30, jomok28, jomok29, jomok32
-  7: [19, 26, 1, 16, 20], // jomok19, jomok27, jomok1, jomok16, jomok21
-  8: [9, 15, 23, 27, 32], // jomok9, jomok15, jomok24, jomok28, jomok34
-  9: [4, 12, 18, 24, 31], // jomok4, jomok12, jomok18, jomok25, jomok33
-  10: [2, 5, 17, 26, 32], // jomok2, jomok5, jomok17, jomok27, jomok34
-};
+const GUEST_IDENTITY_KEY = 'tesimok_guest_identity_v1';
+const GUEST_PRESET_KEYS = ['preset:shades', 'preset:fox', 'preset:cat', 'preset:ninja', 'preset:panda', 'preset:frog', 'preset:bot', 'preset:astro'];
 
-export const DEFAULT_STAGES = [
-  { id: 1, slug: 'pemanasan', title: 'Pemanasan', subtitle: 'Tebak stiker jomok dasar', emoji: '🎯', question_count: 5, time_per_question: 10, pass_percent: 60, star2_percent: 80, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[1] },
-  { id: 2, slug: 'meme-klasik', title: 'Meme Klasik', subtitle: 'Stiker yang sering lewat di grup', emoji: '😂', question_count: 5, time_per_question: 10, pass_percent: 60, star2_percent: 80, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[2] },
-  { id: 3, slug: 'jomok-santai', title: 'Jomok Santai', subtitle: 'Tingkat kesulitan menengah', emoji: '☕', question_count: 5, time_per_question: 10, pass_percent: 60, star2_percent: 80, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[3] },
-  { id: 4, slug: 'sigma-mode', title: 'Sigma Mode', subtitle: 'Jangan sampai salah tebak', emoji: '🗿', question_count: 5, time_per_question: 10, pass_percent: 70, star2_percent: 85, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[4] },
-  { id: 5, slug: 'amba-universe', title: 'Amba Universe', subtitle: 'Kumpulan stiker Mas Amba', emoji: '👑', question_count: 5, time_per_question: 10, pass_percent: 70, star2_percent: 85, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[5] },
-  { id: 6, slug: 'rusdi-club', title: 'Rusdi Barber', subtitle: 'Koleksi pangkas rambut legendaris', emoji: '✂️', question_count: 5, time_per_question: 10, pass_percent: 70, star2_percent: 85, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[6] },
-  { id: 7, slug: 'suki-expert', title: 'Suki Expert', subtitle: 'Hanya sepuh yang bisa jawab', emoji: '🔥', question_count: 5, time_per_question: 10, pass_percent: 80, star2_percent: 90, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[7] },
-  { id: 8, slug: 'master-stiker', title: 'Master Stiker', subtitle: 'Waktu makin sempit', emoji: '⚡', question_count: 5, time_per_question: 10, pass_percent: 80, star2_percent: 90, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[8] },
-  { id: 9, slug: 'grandmaster', title: 'Grandmaster Jomok', subtitle: 'Hampir mendekati puncak', emoji: '🌟', question_count: 5, time_per_question: 10, pass_percent: 80, star2_percent: 90, star3_percent: 100, question_ids: STAGE_FIXED_QUESTIONS[9] },
-  { id: 10, slug: 'raja-jomok', title: 'Raja Jomok', subtitle: 'Final Boss — Taklukkan Sang Raja!', emoji: '👹', question_count: 5, time_per_question: 10, pass_percent: 80, star2_percent: 90, star3_percent: 100, is_boss: true, question_ids: STAGE_FIXED_QUESTIONS[10] },
-];
+/**
+ * Generate or reuse a unique persistent Guest#NNNNN identity on this browser
+ * so every guest has a distinct tag that survives page reloads.
+ */
+export function getOrCreateGuestIdentity() {
+  try {
+    const raw = localStorage.getItem(GUEST_IDENTITY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.id && parsed?.display_name) return parsed;
+    }
+  } catch {}
+
+  let num = 10000 + Math.floor(Math.random() * 89999);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    num = 10000 + (arr[0] % 90000);
+  }
+  const uid = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+    ? `guest-${crypto.randomUUID()}`
+    : `guest-${num}-${Date.now().toString(36)}`;
+
+  const identity = {
+    id: uid,
+    display_name: `Guest#${num}`,
+    avatar_emoji: GUEST_PRESET_KEYS[num % GUEST_PRESET_KEYS.length],
+    is_guest: true,
+  };
+  try {
+    localStorage.setItem(GUEST_IDENTITY_KEY, JSON.stringify(identity));
+  } catch {}
+  return identity;
+}
 
 export const RAW_QUESTION_BANK = [
   { file: 'jomok1', answer: 'Bersiaplah', options: ['Bersiaplah', 'Yang Nanya Siapa', 'Tertawa Tapi Terluka', 'Sedang Sibuk'] },
@@ -87,101 +92,253 @@ export const RAW_QUESTION_BANK = [
   { file: 'jomok24', answer: 'Alamak', options: ['Alamak', 'Sebaiknya Jangan Terlalu Gegabah', 'Mas Rusdi', 'Kontol Emosimu Kawan'] },
   { file: 'jomok25', answer: 'Aku Bilangin Ke Polisi', options: ['Aku Bilangin Ke Polisi', 'Ngab Owi', 'Mas Rusdi', 'Nak Ikot'] },
   { file: 'jomok26', answer: 'Duh Ketahuan', options: ['Duh Ketahuan', 'Mas Amba', 'Kontol Emosimu Kawan', 'Ambatron'] },
-  { file: 'jomok27', answer: 'Tak Bosan Bosan Aku Menunggumu', options: ['Tak Bosan Bosan Aku Menunggumu', 'Amba Remaja', 'Alamak', 'Duh Ketahuan'] },
-  { file: 'jomok28', answer: 'Mas Fuad Sparta', options: ['Mas Fuad Sparta', 'Nak Ikot', 'Mas Rusdi', 'Mas Amba'] },
-  { file: 'jomok29', answer: 'Halah Nyocot', options: ['Halah Nyocot', 'Mas Fuad Sparta', 'Mas Amba', 'Tak Bosan Bosan Aku Menunggumu'] },
-  { file: 'jomok30', answer: 'Mas Rusdi', options: ['Mas Rusdi', 'Amba Remaja', 'Mas Amba', 'Duh Ketahuan'] },
-  { file: 'jomok32', answer: 'Ngab Owi', options: ['Ngab Owi', 'Mas Amba', 'Awas Gw Lagi Sigma', 'Banyak Omong Lu Suki'] },
-  { file: 'jomok33', answer: 'Amba Remaja', options: ['Amba Remaja', 'Nak Ikot', 'Banyak Omong Lu Suki', 'Duh Ketahuan'] },
-  { file: 'jomok34', answer: 'Ambatron', options: ['Ambatron', 'Mas Amba', 'Tak Bosan Bosan Aku Menunggumu', 'Ngab Owi'] },
+  { file: 'jomok27', answer: 'Tak Bosan Bosan Aku Memandangmu', options: ['Tak Bosan Bosan Aku Memandangmu', 'Halah Nyocot', 'Alamak', 'Duh Ketahuan'] },
+  { file: 'jomok28', answer: 'Mas Fuad Sparta', options: ['Mas Fuad Sparta', 'Mas Rusdi', 'Mas Amba', 'Ambatron'] },
+  { file: 'jomok29', answer: 'Halah Nyocot', options: ['Halah Nyocot', 'Banyak Omong Lu Suki', 'Duh Ketahuan', 'Tak Bosan Bosan Aku Memandangmu'] },
+  { file: 'jomok30', answer: 'Mas Rusdi', options: ['Mas Rusdi', 'Amba Remaja', 'Mas Amba', 'Ngab Owi'] },
+  { file: 'jomok32', answer: 'Ngab Owi', options: ['Ngab Owi', 'Mas Amba', 'Mas Rusdi', 'Ambatron'] },
+  { file: 'jomok33', answer: 'Amba Remaja', options: ['Amba Remaja', 'Mas Rusdi', 'Mas Fuad Sparta', 'Ngab Owi'] },
+  { file: 'jomok34', answer: 'Ambatron', options: ['Ambatron', 'Mas Amba', 'Mas Fuad Sparta', 'Ngab Owi'] },
 ];
 
-export const DEFAULT_QUESTIONS = RAW_QUESTION_BANK.map((item, idx) => ({
-  id: idx + 1,
-  blank_image_url: `/fragments-blank/${item.file}.webp`,
-  fragment_url: `/fragments/frag_${item.file}.webp`,
-  imageUrl: `/fragments-blank/${item.file}.webp`,
-  fallback_image_url: `/fragments/frag_${item.file}.webp`,
-  hasBlankAsset: true,
-  correct_answer: item.answer,
-  options: item.options,
-  category: idx >= 20 ? 'jomok' : 'suki',
-}));
+// Strictly separate textless stickers (Zoom 1/6 ONLY) from text stickers (Censored Text ONLY)
+export const DEFAULT_QUESTIONS = RAW_QUESTION_BANK.map((item, idx) => {
+  const isTextless = TEXTLESS_STICKER_FILES.has(item.file);
+  const fullUrl = `/stickers/${item.file}.webp`;
+  return {
+    id: idx + 1,
+    file: item.file,
+    has_text: !isTextless,
+    sticker_type: isTextless ? 'zoom_sticker' : 'censored_text',
+    censor_boxes: isTextless ? null : (STICKER_CENSOR_MAP[item.file] || null),
+    full_image_url: fullUrl,
+    blank_image_url: fullUrl,
+    fragment_url: `/fragments/frag_${item.file}.webp`,
+    imageUrl: fullUrl,
+    fallback_image_url: fullUrl,
+    correct_answer: item.answer,
+    options: item.options,
+    category: idx >= 20 ? 'jomok' : 'suki',
+  };
+});
 
-export const DEFAULT_LEADERBOARD_TOURNAMENT = [
-  { userId: 'u1', name: 'RakoSantuy', avatar: '😎', rating: 1850, battle_score: 8450, wins: 48, losses: 10, isPremium: true },
-  { userId: 'u2', name: 'Luna', avatar: '🐱', rating: 1780, battle_score: 7870, wins: 42, losses: 12, isPremium: false },
-  { userId: 'u3', name: 'KucingOren', avatar: '🦁', rating: 1650, battle_score: 6920, wins: 39, losses: 14, isPremium: false },
-  { userId: 'u4', name: 'DikaGame', avatar: '🎮', rating: 1540, battle_score: 5850, wins: 35, losses: 15, isPremium: true },
-  { userId: 'u5', name: 'Fahmi17', avatar: '🔥', rating: 1490, battle_score: 4760, wins: 31, losses: 18, isPremium: false },
-  { userId: 'u6', name: 'BudiSigma', avatar: '🗿', rating: 1410, battle_score: 3920, wins: 28, losses: 19, isPremium: false },
-  { userId: 'u7', name: 'RusdiLover', avatar: '💈', rating: 1380, battle_score: 3150, wins: 25, losses: 20, isPremium: false },
-  { userId: 'u8', name: 'AmbaFan', avatar: '👑', rating: 1320, battle_score: 2840, wins: 22, losses: 21, isPremium: false },
-  { userId: 'u9', name: 'FuadSparta', avatar: '⚔️', rating: 1250, battle_score: 2400, wins: 19, losses: 22, isPremium: false },
-  { userId: 'u10', name: 'SigmaBoy', avatar: '🗿', rating: 1180, battle_score: 1950, wins: 15, losses: 23, isPremium: false },
+// Special Animated Video + Audio Stickers (ONLY real moving video stickers with original sound!)
+export const DEFAULT_VIDEO_AUDIO_QUESTIONS = [
+  {
+    id: 'va-kita-hitamkan',
+    sticker_type: 'video_audio',
+    title: 'Kita Hitamkan',
+    poster_url: '/video-stickers/kita-hitamkan.webp',
+    video_url: '/video-stickers/kita-hitamkan.mp4',
+    correct_answer: 'Kita Hitamkan',
+    audio_url: null, // uses the built-in original audio track directly from kita-hitamkan.mp4 on reveal
+    audio_options: [
+      { id: 'kh-1', label: 'Kita Hitamkan', duration: '0:05', audioUrl: '/video-stickers/kita-hitamkan.mp3', isCorrect: true },
+      { id: 'kh-2', label: 'Sirine Polisi', duration: '0:02', audioUrl: 'synth:siren_polisi', isCorrect: false },
+      { id: 'kh-3', label: 'Beat Phonk Sigma', duration: '0:02', audioUrl: 'synth:sigma_phonk', isCorrect: false },
+      { id: 'kh-4', label: 'Alarm Kaget', duration: '0:02', audioUrl: 'synth:alarm_kaget', isCorrect: false },
+    ],
+    category: 'video_audio',
+  },
 ];
 
-export const DEFAULT_LEADERBOARD_GLOBAL = [
-  { userId: 'u1', name: 'RakoSantuy', avatar: '😎', stage_score: 14200, score: 14200, stars: 30, stages_cleared: 10, isPremium: true },
-  { userId: 'u2', name: 'Luna', avatar: '🐱', stage_score: 13450, score: 13450, stars: 29, stages_cleared: 10, isPremium: false },
-  { userId: 'u3', name: 'KucingOren', avatar: '🦁', stage_score: 12100, score: 12100, stars: 27, stages_cleared: 9, isPremium: false },
-  { userId: 'u4', name: 'DikaGame', avatar: '🎮', stage_score: 10850, score: 10850, stars: 25, stages_cleared: 9, isPremium: true },
-  { userId: 'u5', name: 'Fahmi17', avatar: '🔥', stage_score: 9600, score: 9600, stars: 22, stages_cleared: 8, isPremium: false },
-  { userId: 'u6', name: 'BudiSigma', avatar: '🗿', stage_score: 8400, score: 8400, stars: 19, stages_cleared: 7, isPremium: false },
-  { userId: 'u7', name: 'RusdiLover', avatar: '💈', stage_score: 7250, score: 7250, stars: 16, stages_cleared: 6, isPremium: false },
-  { userId: 'u8', name: 'AmbaFan', avatar: '👑', stage_score: 6100, score: 6100, stars: 14, stages_cleared: 5, isPremium: false },
-  { userId: 'u9', name: 'FuadSparta', avatar: '⚔️', stage_score: 4950, score: 4950, stars: 11, stages_cleared: 4, isPremium: false },
-  { userId: 'u10', name: 'SigmaBoy', avatar: '🗿', stage_score: 3800, score: 3800, stars: 8, stages_cleared: 3, isPremium: false },
-];
+// Real-only leaderboards (ZERO dummy/fake players — only real accounts & real guests who played!)
+export const DEFAULT_SURVIVAL_LEADERBOARD = [];
+export const DEFAULT_RANKED_LEADERBOARD = [];
+export const DEFAULT_DONATIONS = [];
 
-export const DEFAULT_LEADERBOARD = DEFAULT_LEADERBOARD_TOURNAMENT;
+// Local state manager + Persistent Guest Vault (survives logout -> re-login as Guest!)
+const STORAGE_KEY = 'tesimok_v4_store';
+const GUEST_VAULT_KEY = 'tesimok_guest_vault_v1';
+const LOCAL_BOARD_KEY = 'tesimok_local_board_v1';
 
-export const DEFAULT_SHOP_ITEMS = [
-  { id: 1, sku: 'lives_refill', title: 'Refill Nyawa', subtitle: '+5 nyawa langsung', price: 10000, category: 'lives', icon: '❤️' },
-  { id: 2, sku: 'keys_pack_5', title: 'Tambah 5 Kunci', subtitle: '+5 kunci jawaban', price: 20000, category: 'keys', icon: '🔑' },
-  { id: 3, sku: 'sticker_pack_exclusive', title: 'Paket Stiker Eksklusif', subtitle: 'Akses semua stiker premium', price: 29000, category: 'stickers', icon: '👑' },
-  { id: 4, sku: 'no_ads', title: 'Hapus Iklan', subtitle: 'Bermain tanpa gangguan iklan', price: 15000, category: 'items', icon: '🚫' },
-];
+function readGuestVault() {
+  try {
+    const raw = localStorage.getItem(GUEST_VAULT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
-// Local state manager
-const STORAGE_KEY = 'tesimok_v2_store';
+function writeGuestVault(vault) {
+  try {
+    localStorage.setItem(GUEST_VAULT_KEY, JSON.stringify(vault));
+  } catch {}
+}
+
+function readLocalBoard() {
+  try {
+    const raw = localStorage.getItem(LOCAL_BOARD_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalBoard(board) {
+  try {
+    localStorage.setItem(LOCAL_BOARD_KEY, JSON.stringify(board));
+  } catch {}
+}
+
+export function upsertLocalBoardEntry(profile) {
+  if (!profile?.id) return;
+  const clean = sanitizeStoredStats(profile);
+  const hasAnyStat = clean.survival_best_score > 0
+    || clean.survival_best_rounds > 0
+    || clean.rank_stars > 0
+    || clean.ranked_wins > 0
+    || clean.ranked_losses > 0
+    || clean.ranked_draws > 0;
+  if (!hasAnyStat) return;
+
+  const board = readLocalBoard();
+  const prev = board[clean.id] || {};
+  board[clean.id] = {
+    ...clean,
+    survival_best_score: Math.max(prev.survival_best_score || 0, clean.survival_best_score),
+    survival_best_rounds: Math.max(prev.survival_best_rounds || 0, clean.survival_best_rounds),
+    total_score: Math.max(prev.total_score || 0, clean.total_score),
+  };
+  writeLocalBoard(board);
+}
+
+export function getLocalBoardEntries() {
+  return Object.values(readLocalBoard()).filter((e) => e && e.id);
+}
+
+/** Merge two profile snapshots without ever losing higher survival/ranked stats for a guest. */
+export function mergeGuestStats(base = {}, incoming = {}) {
+  const a = sanitizeStoredStats(base);
+  const b = sanitizeStoredStats(incoming);
+  const totalMatchesA = a.ranked_wins + a.ranked_losses + a.ranked_draws;
+  const totalMatchesB = b.ranked_wins + b.ranked_losses + b.ranked_draws;
+  const useB = totalMatchesB > totalMatchesA || (totalMatchesB === totalMatchesA && b.rank_stars >= a.rank_stars);
+  return {
+    ...a,
+    ...b,
+    id: b.id && b.id !== 'player-local-123' ? b.id : a.id,
+    display_name: b.display_name && b.display_name !== 'Pemain' ? b.display_name : a.display_name,
+    avatar_emoji: b.avatar_emoji || a.avatar_emoji,
+    avatar_url: b.avatar_url ?? a.avatar_url ?? null,
+    survival_best_score: Math.max(a.survival_best_score, b.survival_best_score),
+    survival_best_rounds: Math.max(a.survival_best_rounds, b.survival_best_rounds),
+    rank_stars: useB ? b.rank_stars : a.rank_stars,
+    rating: useB ? b.rank_stars : a.rank_stars,
+    star_raising_pts: useB ? b.star_raising_pts : a.star_raising_pts,
+    protection_pts: useB ? b.protection_pts : a.protection_pts,
+    ranked_wins: Math.max(a.ranked_wins, b.ranked_wins),
+    ranked_losses: Math.max(a.ranked_losses, b.ranked_losses),
+    ranked_draws: Math.max(a.ranked_draws, b.ranked_draws),
+    battle_score: Math.max(a.battle_score, b.battle_score),
+    total_score: Math.max(a.total_score, b.total_score),
+    is_guest: Boolean(a.is_guest || b.is_guest),
+  };
+}
+
+function sanitizeStoredStats(p = {}) {
+  const num = (v, min = 0, max = 1_000_000) => {
+    const n = Math.floor(Number(v) || 0);
+    return Math.max(min, Math.min(max, n));
+  };
+  return {
+    id: typeof p.id === 'string' ? p.id : 'player-local-123',
+    display_name: typeof p.display_name === 'string' && p.display_name.trim() ? p.display_name.trim().slice(0, 32) : 'Pemain',
+    avatar_emoji: typeof p.avatar_emoji === 'string' ? p.avatar_emoji.slice(0, 32) : 'preset:shades',
+    avatar_url: typeof p.avatar_url === 'string' && !p.avatar_url.startsWith('/stickers/') && !p.avatar_url.startsWith('/brand/') ? p.avatar_url : null,
+    survival_best_score: num(p.survival_best_score, 0, 500_000),
+    survival_best_rounds: num(p.survival_best_rounds, 0, 500),
+    rank_stars: num(p.rank_stars, 0, 99_999),
+    rating: num(p.rank_stars ?? p.rating, 0, 99_999),
+    star_raising_pts: num(p.star_raising_pts, 0, 99),
+    protection_pts: num(p.protection_pts, 0, 120),
+    ranked_wins: num(p.ranked_wins, 0, 99_999),
+    ranked_losses: num(p.ranked_losses, 0, 99_999),
+    ranked_draws: num(p.ranked_draws, 0, 99_999),
+    battle_score: num(p.battle_score, 0, 50_000_000),
+    total_score: num(p.total_score, 0, 50_000_000),
+    sound_enabled: p.sound_enabled !== false,
+    is_guest: Boolean(p.is_guest),
+  };
+}
+
+/** Save a guest's profile stats into the persistent Guest Vault (never wiped on logout). */
+export function saveGuestProfileSnapshot(profile) {
+  if (!profile) return;
+  const guest = getOrCreateGuestIdentity();
+  const isGuestProfile = Boolean(profile.is_guest)
+    || String(profile.id || '').startsWith('guest-')
+    || profile.id === guest.id
+    || String(profile.display_name || '').startsWith('Guest#');
+  if (!isGuestProfile) return;
+
+  const vault = readGuestVault();
+  const clean = sanitizeStoredStats({ ...profile, is_guest: true });
+  vault[guest.id] = clean;
+  writeGuestVault(vault);
+  upsertLocalBoardEntry(clean);
+}
+
+/** Restore a returning guest's saved stats (stars, survival score, raising/protection points). */
+export function loadGuestProfileSnapshot(guestId = null) {
+  const guest = getOrCreateGuestIdentity();
+  const key = guestId || guest.id;
+  const vault = readGuestVault();
+  const saved = vault[key];
+  if (!saved) return null;
+  return sanitizeStoredStats({ ...saved, is_guest: true });
+}
+
+function isLegacyBuiltInPath(url) {
+  return typeof url === 'string' && (url.startsWith('/stickers/') || url.startsWith('/brand/'));
+}
 
 export function getLocalStore() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed?.stageProgress?.stages) {
-        parsed.stageProgress.stages = parsed.stageProgress.stages.map((s, idx) => ({
-          ...s,
-          is_boss: s.stage_id === 10 || s.id === 10,
-          unlocked: idx === 0 || Boolean(parsed.stageProgress.stages[idx - 1]?.cleared),
-        }));
+      let migrated = false;
+
+      if (parsed?.profile) {
+        if (isLegacyBuiltInPath(parsed.profile.avatar_url)) {
+          parsed.profile.avatar_url = null;
+          if (!parsed.profile.avatar_emoji || parsed.profile.avatar_emoji.length === 1) {
+            parsed.profile.avatar_emoji = 'preset:shades';
+          }
+          migrated = true;
+        }
+        if (typeof parsed.profile.rank_stars !== 'number') {
+          parsed.profile.rank_stars = Math.max(0, Number(parsed.profile.ranked_wins) || 0);
+          migrated = true;
+        }
       }
+
+      // Purge any legacy dummy seeded donations (`don-1`..`don-12`) so only real donations remain
+      if (!Array.isArray(parsed.donations)) {
+        parsed.donations = [];
+        migrated = true;
+      } else {
+        const realOnly = parsed.donations.filter((d) => !/^don-\d+$/.test(String(d?.id || '')));
+        if (realOnly.length !== parsed.donations.length) {
+          parsed.donations = realOnly;
+          migrated = true;
+        }
+      }
+
+      if (migrated) saveLocalStore(parsed);
       return parsed;
     }
-  } catch (e) {
-    console.warn('[LocalStore] read error:', e);
-  }
+  } catch {}
 
-  // Initial fresh state: Stage 1 unlocked by default, Stages 2-10 locked
   const initial = {
-    profile: { ...DEFAULT_PROFILE, stages_cleared: 0, total_stars: 0 },
-    stageProgress: {
-      totalStars: 0,
-      stages: DEFAULT_STAGES.map((s) => ({
-        stage_id: s.id,
-        title: s.title,
-        subtitle: s.subtitle,
-        emoji: s.emoji,
-        unlocked: s.id === 1,
-        cleared: false,
-        stars: 0,
-        time_per_question: s.time_per_question,
-        is_boss: s.id === 10,
-      })),
-    },
-    ownedStickers: ['hai', 'lucu', 'terluka', 'sibuk', 'jempol'],
+    profile: { ...DEFAULT_PROFILE },
+    donations: [],
   };
   saveLocalStore(initial);
   return initial;
@@ -190,80 +347,166 @@ export function getLocalStore() {
 export function saveLocalStore(data) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
-    console.warn('[LocalStore] save error:', e);
-  }
+  } catch {}
 }
 
 export function updateLocalProfile(patch) {
   const store = getLocalStore();
   store.profile = { ...store.profile, ...patch };
   saveLocalStore(store);
+  saveGuestProfileSnapshot(store.profile);
   return store.profile;
 }
 
-export function recordLocalStageResult(stageId, score, stars) {
-  const store = getLocalStore();
-  const stages = store.stageProgress.stages;
-  const current = stages.find((s) => s.stage_id === stageId);
-  if (current) {
-    current.stars = Math.max(current.stars || 0, stars);
-    if (stars > 0) current.cleared = true;
-  }
-  // Unlock next stage
-  const next = stages.find((s) => s.stage_id === stageId + 1);
-  if (next && stars > 0) {
-    next.unlocked = true;
-  }
-
-  // Recalculate total stars and cleared stages
-  const totalStars = stages.reduce((acc, s) => acc + (s.stars || 0), 0);
-  const stagesCleared = stages.filter((s) => s.cleared).length;
-  store.stageProgress.totalStars = totalStars;
-
-  // Add score & coins to profile
-  const coinsEarned = stars * 50;
-  store.profile.stage_score = (store.profile.stage_score || 0) + score;
-  store.profile.total_score = (store.profile.stage_score || 0) + (store.profile.battle_score || 0);
-  store.profile.total_stars = totalStars;
-  store.profile.stages_cleared = stagesCleared;
-  store.profile.coins = (store.profile.coins || 0) + coinsEarned;
-
-  saveLocalStore(store);
-  return {
-    coins_earned: coinsEarned,
-    totalStars,
-    stagesCleared,
-    profile: store.profile,
-    stageProgress: store.stageProgress,
-  };
+export function getLocalDonations() {
+  return getLocalStore().donations || [];
 }
 
-export function recordLocalBattleResult({ myScore = 0, oppScore = 0, won = false, isDraw = false, ratingDelta = 0 }) {
+export function addLocalDonation(entry) {
   const store = getLocalStore();
-  const currentRating = store.profile.rating || 1000;
-  const newRating = Math.max(100, currentRating + ratingDelta);
+  const list = Array.isArray(store.donations) ? store.donations : [];
+  list.unshift(entry);
+  store.donations = list;
+  saveLocalStore(store);
+  return entry;
+}
 
-  store.profile.rating = newRating;
+export function recordLocalSurvivalResult(score, roundsSurvived, activeProfile = null) {
+  const store = getLocalStore();
+  if (activeProfile && activeProfile.id) {
+    store.profile = { ...store.profile, ...activeProfile };
+  }
+  const bestScore = Math.max(store.profile.survival_best_score || 0, score);
+  const bestRounds = Math.max(store.profile.survival_best_rounds || 0, roundsSurvived);
+  const isNewRecord = score > (store.profile.survival_best_score || 0);
+
+  store.profile.survival_best_score = bestScore;
+  store.profile.survival_best_rounds = bestRounds;
+  store.profile.total_score = Math.max(store.profile.total_score || 0, bestScore);
+  saveLocalStore(store);
+  saveGuestProfileSnapshot(store.profile);
+  upsertLocalBoardEntry(store.profile);
+
+  return { bestScore, bestRounds, isNewRecord, profile: store.profile };
+}
+
+export const STAR_RAISING_MAX = 100;
+export const PROTECTION_MAX = 120;
+
+/**
+ * Settle Ranked 1v1 match using Mobile Legends-style Star + Star-Raising + Protection Points:
+ * - Win: +1 Star + Star-Raising Points (at 100/100 grants +1 Bonus Star!) + Protection Points
+ * - Loss: -1 Star (UNLESS already at 1 Star floor OR Protection Points >= 120 blocks the loss!)
+ * - Draw: 0 Star + small Star-Raising & Protection Points
+ */
+export function recordLocalBattleResult({
+  myScore = 0,
+  oppScore = 0,
+  won = false,
+  isDraw = false,
+  myCorrect = 0,
+  maxStreak = 0,
+  activeProfile = null,
+}) {
+  const store = getLocalStore();
+  if (activeProfile && activeProfile.id) {
+    store.profile = { ...store.profile, ...activeProfile };
+  }
+  const currentStars = typeof store.profile.rank_stars === 'number'
+    ? store.profile.rank_stars
+    : Math.max(0, Number(store.profile.ranked_wins) || 0);
+
+  const prevRaising = Math.max(0, Math.floor(Number(store.profile.star_raising_pts) || 0));
+  const prevProtection = Math.max(0, Math.floor(Number(store.profile.protection_pts) || 0));
+
+  // Build MLBB-style performance breakdown for Star-Raising Points
+  const raisingBreakdown = [];
+  let gainedRaising = 0;
   if (won) {
-    store.profile.ranked_wins = (store.profile.ranked_wins || 0) + 1;
+    raisingBreakdown.push({ label: 'Poin Kemenangan Dasar', pts: 20 });
+    gainedRaising += 20;
+    if (myScore >= 600) {
+      raisingBreakdown.push({ label: 'Bonus Skor Tinggi', pts: 25 });
+      gainedRaising += 25;
+    }
+    if (maxStreak >= 3) {
+      const sPts = Math.min(35, maxStreak * 10);
+      raisingBreakdown.push({ label: `Poin Combo x${maxStreak}`, pts: sPts });
+      gainedRaising += sPts;
+    }
+    if (myScore - oppScore >= 250) {
+      raisingBreakdown.push({ label: 'Bonus MVP Menang Telak', pts: 30 });
+      gainedRaising += 30;
+    }
   } else if (isDraw) {
-    store.profile.ranked_draws = (store.profile.ranked_draws || 0) + 1;
-  } else {
-    store.profile.ranked_losses = (store.profile.ranked_losses || 0) + 1;
+    raisingBreakdown.push({ label: 'Poin Seri Sengit', pts: 15 });
+    gainedRaising += 15;
+  } else if (myCorrect >= 3) {
+    raisingBreakdown.push({ label: 'Poin Performa Bertahan', pts: 10 });
+    gainedRaising += 10;
   }
 
-  const coinsEarned = won ? 50 : (isDraw ? 25 : 15);
-  store.profile.battle_score = (store.profile.battle_score || 0) + myScore;
-  store.profile.total_score = (store.profile.stage_score || 0) + (store.profile.battle_score || 0);
-  store.profile.coins = (store.profile.coins || 0) + coinsEarned;
+  let newRaising = prevRaising + gainedRaising;
+  let bonusStars = 0;
+  while (newRaising >= STAR_RAISING_MAX) {
+    newRaising -= STAR_RAISING_MAX;
+    bonusStars += 1;
+  }
 
+  // Protection Points accumulation & loss protection trigger
+  const gainedProtection = won ? 20 : (isDraw ? 20 : 25);
+  let newProtection = prevProtection + gainedProtection;
+  let protectionTriggered = false;
+  let protectedAtOne = false;
+
+  let baseStarDelta = isDraw ? 0 : (won ? 1 : -1);
+  if (baseStarDelta < 0) {
+    if (currentStars <= 1) {
+      baseStarDelta = 0;
+      protectedAtOne = true;
+    } else if (newProtection >= PROTECTION_MAX) {
+      newProtection -= PROTECTION_MAX;
+      baseStarDelta = 0;
+      protectionTriggered = true;
+    }
+  }
+  newProtection = Math.min(PROTECTION_MAX, newProtection);
+
+  const minFloor = currentStars >= 1 ? 1 : 0;
+  const totalDelta = baseStarDelta + bonusStars;
+  const newStars = totalDelta < 0
+    ? Math.max(minFloor, currentStars + totalDelta)
+    : Math.max(0, currentStars + totalDelta);
+  const actualDelta = newStars - currentStars;
+
+  store.profile.rank_stars = newStars;
+  store.profile.rating = newStars;
+  store.profile.star_raising_pts = newRaising;
+  store.profile.protection_pts = newProtection;
+
+  if (won) store.profile.ranked_wins = (store.profile.ranked_wins || 0) + 1;
+  else if (isDraw) store.profile.ranked_draws = (store.profile.ranked_draws || 0) + 1;
+  else store.profile.ranked_losses = (store.profile.ranked_losses || 0) + 1;
+
+  store.profile.battle_score = (store.profile.battle_score || 0) + myScore;
   saveLocalStore(store);
+  saveGuestProfileSnapshot(store.profile);
+  upsertLocalBoardEntry(store.profile);
+
   return {
-    newRating,
-    ratingDelta,
-    coinsEarned,
+    prevStars: currentStars,
+    newStars,
+    starDelta: actualDelta,
+    bonusStars,
+    prevRaising,
+    newRaising,
+    gainedRaising,
+    raisingBreakdown,
+    prevProtection,
+    newProtection,
+    gainedProtection,
+    protectionTriggered,
+    protectedAtOne,
     profile: store.profile,
   };
 }
-

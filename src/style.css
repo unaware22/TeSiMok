@@ -1,121 +1,20 @@
 /* ============================================================
-   TeSiMok v2 — stylesheet entry point
-   Import order matters: tokens -> components -> screens.
+   TeSiMok — Unslop Stylesheet Entry
    ============================================================ */
 @import './styles/tokens.css';
 @import './styles/components.css';
 @import './styles/screens.css';
 
-html {
-  scrollbar-gutter: stable;
-  overflow-y: scroll;
-}
-
-/* ============================================================
-   Anti-select, Anti-copy, and Cursor Control
-   Content cannot be selected or copied; no text I-beam hover cursor
-   ============================================================ */
 *, *::before, *::after {
-  user-select: none !important;
-  -webkit-user-select: none !important;
-  -webkit-touch-callout: none !important;
-  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-button, [role="button"], a, input[type="submit"], input[type="button"], .clickable, .icon-btn, .nav-item, .card--clickable {
-  cursor: pointer !important;
-}
-
-input, textarea {
-  user-select: text !important;
-  -webkit-user-select: text !important;
-  cursor: text !important;
+input, textarea, select {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 img {
-  pointer-events: none !important;
-  -webkit-user-drag: none !important;
-  user-select: none !important;
+  -webkit-user-drag: none;
 }
-
-/* ============================================================
-   Backwards-compatibility aliases
-   ============================================================ */
-
-.home-container {
-  width: 100%;
-  max-width: var(--shell-max);
-  margin: 0 auto;
-  padding: var(--sp-5) var(--sp-4) calc(var(--nav-height) + var(--sp-8));
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-5);
-}
-
-.home-header { text-align: center; }
-
-.user-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--r-md);
-  background: var(--surface-card);
-  border: 1px solid var(--line-soft);
-}
-
-.logout-btn {
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  transition: color var(--t-fast);
-}
-
-.logout-btn:hover { color: var(--coral-600); }
-
-.auth-container {
-  width: 100%;
-  max-width: 440px;
-  margin: 0 auto;
-  padding: var(--sp-8) var(--sp-5);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--sp-5);
-  min-height: 100vh;
-  min-height: 100dvh;
-}
-
-.title-glow {
-  font-family: var(--font-display);
-  font-weight: 900;
-  letter-spacing: -0.04em;
-  background: var(--grad-gold);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.subtitle {
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-}
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(22, 35, 47, 0.5);
-  backdrop-filter: blur(6px);
-  z-index: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--sp-4);
-  animation: fade-in var(--t-mid) ease;
-}
-
-.modal { width: 100%; max-width: 400px; text-align: center; }
-
-.leaderboard-section { width: 100%; }

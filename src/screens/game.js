@@ -10,7 +10,7 @@ import { initAudio, sfx, playAudioClip, stopAudioClip } from '../lib/audio.js';
 import { triggerCorrectEffect, triggerWrongEffect, triggerConfetti, animateScoreValue } from '../lib/effects.js';
 import { Button, confirmDialog, toast } from '../components/primitives.js';
 import { IconArrowLeft, IconHeart, IconPlay, IconStop, IconStar, SurvivalCrest } from '../components/icons.js';
-import { pickSurvivalBatch, formatOptionText } from '../services/stages.js';
+import { pickSurvivalBatch, getStickerUniqueKey, formatOptionText } from '../services/stages.js';
 import { resolveKnownCensorBoxes, detectMemeTextBoxes, mountCensorBoxes } from '../lib/text-censor.js';
 import { recordSurvivalResult } from '../services/leaderboard.js';
 import { getState, applyProfile } from '../state/store.js';
@@ -31,6 +31,8 @@ export function GameScreen({ mode = 'all' } = {}) {
   const run = {
     mode: validMode,
     queue: [],
+    seenKeys: new Set(),
+    lastKey: null,
     round: 0,
     survived: 0,
     hearts: SURVIVAL_HEARTS,
@@ -60,7 +62,7 @@ export function GameScreen({ mode = 'all' } = {}) {
     );
 
     try {
-      run.queue = await pickSurvivalBatch(run.mode, 15);
+      run.queue = await pickSurvivalBatch(run.mode, 25, { seenKeys: run.seenKeys, lastKey: run.lastKey });
       if (!run.queue.length) throw new Error('Soal belum tersedia');
       initAudio();
       renderShell();
@@ -132,7 +134,10 @@ export function GameScreen({ mode = 'all' } = {}) {
     }
 
     if (run.queue.length < 4) {
-      const more = await pickSurvivalBatch(run.mode, 12).catch(() => []);
+      const more = await pickSurvivalBatch(run.mode, 25, {
+        seenKeys: run.seenKeys,
+        lastKey: run.lastKey,
+      }).catch(() => []);
       run.queue.push(...more);
     }
 
@@ -141,6 +146,7 @@ export function GameScreen({ mode = 'all' } = {}) {
       finishSurvival();
       return;
     }
+    run.lastKey = getStickerUniqueKey(q);
 
     run.round += 1;
     run.locked = false;

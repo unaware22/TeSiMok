@@ -120,30 +120,29 @@ export async function recordBattleResult({
     activeProfile,
   });
 
-  try {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user?.id) {
-      // Ensure profile row exists first (especially for newly created anonymous Guests)
+  // Non-blocking remote sync with hard 5s guard so post-match screen NEVER freezes on stale tokens
+  void Promise.race([
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const uid = session?.user?.id;
+      if (!uid) return;
+
       await supabase
         .from('profiles')
         .upsert({
-          id: user.id,
+          id: uid,
           display_name: localRes.profile?.display_name || 'Pemain',
           avatar_emoji: localRes.profile?.avatar_emoji || 'preset:shades',
         }, { onConflict: 'id', ignoreDuplicates: true });
 
-      let synced = false;
       try {
         await rpc('record_ranked_match_result', {
           p_won: Boolean(won),
           p_draw: Boolean(isDraw),
           p_score: Math.max(0, Math.min(50000, Math.floor(Number(myScore) || 0))),
         });
-        synced = true;
-      } catch {}
-
-      if (!synced) {
-        const up = await supabase
+      } catch {
+        await supabase
           .from('profiles')
           .update({
             rank_stars: localRes.newStars,
@@ -155,28 +154,13 @@ export async function recordBattleResult({
             ranked_draws: localRes.profile.ranked_draws,
             total_score: localRes.profile.total_score,
           })
-          .eq('id', user.id);
-
-        if (up.error) {
-          // Legacy Supabase schema fallback (before `rank_stars` column exists)
-          await supabase
-            .from('profiles')
-            .update({
-              rating: localRes.newStars,
-              ranked_wins: localRes.profile.ranked_wins,
-              ranked_losses: localRes.profile.ranked_losses,
-              ranked_draws: localRes.profile.ranked_draws,
-              total_score: localRes.profile.total_score,
-            })
-            .eq('id', user.id);
-        }
+          .eq('id', uid);
       }
-    }
-  } catch (err) {
-    console.warn('[battle] remote profile sync skipped:', err.message);
-  }
+    })(),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]).catch(() => {});
 
-  return localRes;
+  return Promise.resolve(localRes);
 }
 
 /** Which questions has this player already answered in this battle? */

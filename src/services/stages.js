@@ -19,13 +19,15 @@ let videoPool = null;
 let videoTextPool = null;
 let syncedOnce = false;
 
-const ZOOM_REGIONS_SIXTH = [
-  { x: '18%', y: '20%' },
-  { x: '50%', y: '20%' },
-  { x: '82%', y: '20%' },
-  { x: '18%', y: '78%' },
-  { x: '50%', y: '78%' },
-  { x: '82%', y: '78%' },
+const ZOOM_REGIONS_EIGHTH = [
+  { x: '14%', y: '18%' },
+  { x: '38%', y: '18%' },
+  { x: '62%', y: '18%' },
+  { x: '86%', y: '18%' },
+  { x: '14%', y: '80%' },
+  { x: '38%', y: '80%' },
+  { x: '62%', y: '80%' },
+  { x: '86%', y: '80%' },
 ];
 
 function partitionStaticPools(items) {
@@ -177,106 +179,101 @@ async function ensurePoolsLoaded() {
  * - censored_text : ONLY stickers with text (Full multi-box censor -> uncensored reveal)
  * - video_audio   : ONLY special real moving video + audio stickers
  */
-export async function pickSurvivalBatch(mode = 'all', count = 12) {
+export function getStickerUniqueKey(q) {
+  if (!q) return '';
+  const type = q.sticker_type || 'censored_text';
+  const media = q.video_url || q.full_image_url || q.imageUrl || q.file || String(q.id);
+  return `${type}::${String(media).toLowerCase().trim()}`;
+}
+
+/**
+ * Generate a TRUE non-repeating shuffled Survival deck:
+ * - Exhausts 100% of unseen stickers in random order before ANY sticker can repeat!
+ * - Only after every single sticker in the entire pool has been played does a new shuffled cycle begin
+ *   (and avoids repeating the immediately previous sticker across cycle boundaries).
+ */
+export async function pickSurvivalBatch(mode = 'all', count = 12, { seenKeys = null, lastKey = null } = {}) {
   await ensurePoolsLoaded();
 
-  if (mode === 'video_audio') {
-    const result = [];
-    let deck = shuffle([...videoPool]);
-    while (result.length < count) {
-      if (deck.length === 0) deck = shuffle([...videoPool]);
-      const vq = deck.pop();
-      result.push({
-        ...vq,
-        sticker_type: 'video_audio',
-        audio_options: shuffle([...(vq.audio_options || [])]),
-      });
-    }
-    return result;
-  }
-
-  if (mode === 'zoom_sticker') {
-    const deck = shuffle([...zoomPool]);
-    return Array.from({ length: count }, (_, idx) => {
-      const q = deck[idx % deck.length];
-      return buildZoomQuestion(q, zoomPool, idx + Math.floor(Math.random() * 6));
-    });
-  }
-
-  if (mode === 'video_censored_text') {
-    const deck = shuffle([...(videoTextPool || [])]);
-    return Array.from({ length: count }, (_, idx) => {
-      const q = deck[idx % deck.length];
-      return { ...q, sticker_type: 'video_censored_text', options: shuffle([...(q.options || [])]) };
-    });
-  }
-
-  if (mode === 'censored_text') {
-    const combined = [...censoredPool, ...(videoTextPool || [])];
-    const deck = shuffle(combined);
-    return Array.from({ length: count }, (_, idx) => {
-      const q = deck[idx % deck.length];
-      return {
+  const buildMasterPool = () => {
+    if (mode === 'video_audio') {
+      return videoPool.map((q) => ({
         ...q,
-        sticker_type: q.video_url ? 'video_censored_text' : 'censored_text',
-        options: shuffle([...(q.options || [])]),
-      };
-    });
-  }
-
-  // 'all' — mixes all 4 sticker types:
-  //   1. zoom_sticker (textless static)
-  //   2. censored_text (static text)
-  //   3. video_censored_text (silent moving video + censored text)
-  //   4. video_audio (moving video + real audio choices)
-  const zDeck = shuffle([...zoomPool]);
-  const cDeck = shuffle([...censoredPool]);
-  const vtDeck = shuffle([...(videoTextPool || [])]);
-  const realVideos = videoPool.filter((v) => Boolean(v.video_url));
-  const vDeck = shuffle([...realVideos]);
-  const result = [];
-
-  const videoSlots = new Set();
-  for (let v = 0; v < vDeck.length; v++) {
-    const slotIdx = 2 + v * 4;
-    if (slotIdx < count) videoSlots.add(slotIdx);
-  }
-
-  const videoTextSlots = new Set();
-  for (let vt = 0; vt < vtDeck.length; vt++) {
-    const slotIdx = 1 + vt * 4;
-    if (slotIdx < count && !videoSlots.has(slotIdx)) videoTextSlots.add(slotIdx);
-  }
-
-  let vCursor = 0;
-  let vtCursor = 0;
-  let zCursor = 0;
-  let cCursor = 0;
-  let staticToggle = 0;
-  for (let i = 0; i < count; i++) {
-    if (videoSlots.has(i) && vCursor < vDeck.length) {
-      const vq = vDeck[vCursor++];
-      result.push({
-        ...vq,
         sticker_type: 'video_audio',
-        audio_options: shuffle([...(vq.audio_options || [])]),
-      });
-    } else if (videoTextSlots.has(i) && vtCursor < vtDeck.length) {
-      const vtq = vtDeck[vtCursor++];
-      result.push({
-        ...vtq,
+        audio_options: shuffle([...(q.audio_options || [])]),
+      }));
+    }
+    if (mode === 'zoom_sticker') {
+      return zoomPool.map((q, idx) => buildZoomQuestion(q, zoomPool, idx + secureRandInt(8)));
+    }
+    if (mode === 'video_censored_text') {
+      return (videoTextPool || []).map((q) => ({
+        ...q,
         sticker_type: 'video_censored_text',
-        options: shuffle([...(vtq.options || [])]),
-      });
-    } else if (staticToggle++ % 2 === 0 && zDeck.length > 0) {
-      const q = zDeck[zCursor++ % zDeck.length];
-      result.push(buildZoomQuestion(q, zoomPool, i + Math.floor(Math.random() * 6)));
-    } else {
-      const q = cDeck[cCursor++ % cDeck.length];
-      result.push({ ...q, sticker_type: 'censored_text' });
+        options: shuffle([...(q.options || [])]),
+      }));
+    }
+    if (mode === 'censored_text') {
+      return [
+        ...censoredPool.map((q) => ({ ...q, sticker_type: 'censored_text', options: shuffle([...(q.options || [])]) })),
+        ...(videoTextPool || []).map((q) => ({ ...q, sticker_type: 'video_censored_text', options: shuffle([...(q.options || [])]) })),
+      ];
+    }
+
+    // 'all': ALL 4 sticker types combined into one unified unique deck (75+ stickers!)
+    const allItems = [
+      ...zoomPool.map((q, idx) => buildZoomQuestion(q, zoomPool, idx + secureRandInt(8))),
+      ...censoredPool.map((q) => ({ ...q, sticker_type: 'censored_text', options: shuffle([...(q.options || [])]) })),
+      ...(videoTextPool || []).map((q) => ({ ...q, sticker_type: 'video_censored_text', options: shuffle([...(q.options || [])]) })),
+      ...videoPool
+        .filter((v) => Boolean(v.video_url))
+        .map((vq) => ({ ...vq, sticker_type: 'video_audio', audio_options: shuffle([...(vq.audio_options || [])]) })),
+    ];
+
+    const uniqueMap = new Map();
+    for (const item of allItems) {
+      const k = getStickerUniqueKey(item);
+      if (!uniqueMap.has(k)) uniqueMap.set(k, item);
+    }
+    return Array.from(uniqueMap.values());
+  };
+
+  // Exhaust 100% of unseen stickers before allowing any repeat!
+  if (seenKeys instanceof Set) {
+    const master = buildMasterPool();
+    if (!master.length) return [];
+
+    let unseen = master.filter((item) => !seenKeys.has(getStickerUniqueKey(item)));
+    if (unseen.length === 0) {
+      seenKeys.clear();
+      unseen = master;
+    }
+
+    const deck = shuffle(unseen);
+    if (lastKey && deck.length > 1 && getStickerUniqueKey(deck[0]) === lastKey) {
+      const swapIdx = 1 + secureRandInt(deck.length - 1);
+      [deck[0], deck[swapIdx]] = [deck[swapIdx], deck[0]];
+    }
+
+    const batch = deck.slice(0, Math.min(count, deck.length));
+    for (const item of batch) {
+      seenKeys.add(getStickerUniqueKey(item));
+    }
+    return batch;
+  }
+
+  // Non-tracked caller (e.g. Ranked 1v1 24-question deck)
+  const out = [];
+  const masterLen = buildMasterPool().length;
+  if (!masterLen) return [];
+  while (out.length < count) {
+    const pass = shuffle(buildMasterPool());
+    for (const item of pass) {
+      if (out.length >= count) break;
+      out.push(item);
     }
   }
-  return result;
+  return out;
 }
 
 export async function pickModeQuestions(mode = 'censored_text', count = 15) {
@@ -303,7 +300,7 @@ function buildZoomQuestion(q, pool, seed = 0) {
     })),
   ]);
 
-  const origin = q.zoom_region || ZOOM_REGIONS_SIXTH[Math.abs(seed) % ZOOM_REGIONS_SIXTH.length];
+  const origin = q.zoom_region || ZOOM_REGIONS_EIGHTH[Math.abs(seed) % ZOOM_REGIONS_EIGHTH.length];
   return {
     ...q,
     sticker_type: 'zoom_sticker',
@@ -392,10 +389,20 @@ export function normaliseQuestion(q, distractorPool = []) {
   };
 }
 
+function secureRandInt(max) {
+  if (max <= 1) return 0;
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] % max;
+  }
+  return Math.floor(Math.random() * max);
+}
+
 function shuffle(arr) {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = secureRandInt(i + 1);
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;

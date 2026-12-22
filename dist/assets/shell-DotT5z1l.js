@@ -1,4 +1,4 @@
-import{p as B,m as L,a4 as C,e as l,ap as k,X as D,aq as w,n as p,U as M,T as S}from"./index-DCmfyf49.js";const x=[{id:"cat",label:"Kucing Malam",bg:"#23201E",body:`
+import{p as B,m as L,a6 as C,e as l,ar as k,X as D,as as w,n as p,U as M,T as S}from"./index-BTM_maKI.js";const x=[{id:"cat",label:"Kucing Malam",bg:"#23201E",body:`
       <path d="M22 36L28 18L42 28H58L72 18L78 36V64C78 76 66 84 50 84C34 84 22 76 22 64V36Z" fill="#EFE9DE"/>
       <path d="M27 32L31 23L39 29Z" fill="#D98B7A"/>
       <path d="M73 32L69 23L61 29Z" fill="#D98B7A"/>

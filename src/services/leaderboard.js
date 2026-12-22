@@ -5,13 +5,43 @@
  *   2. fetchRankedLeaderboard()   -> Ranked 1v1 (RR Rating, 5 Rank Tiers, W/L record)
  * (Donation Leaderboard lives in services/donation.js!)
  */
-import { supabase, rpc } from './supabase.js';
+import { supabase, rpc, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase.js';
 import {
   recordLocalSurvivalResult,
   getLocalBoardEntries,
 } from './fallback-data.js';
 import { getRankTier, getProfileStars } from '../config/game.js';
 import { getState } from '../state/store.js';
+
+/**
+ * Clean public REST RPC call using ONLY the anon apikey (no user JWT).
+ * Guarantees returning browsers with stale/expired localStorage JWTs still load
+ * the exact same global Supabase leaderboard without 401 failures!
+ */
+async function fetchPublicLeaderboardRpc(fnName, params = {}, timeoutMs = 7500) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(params),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(tid);
+  }
+}
 
 // ============================================================
 // 1. Survival Leaderboard (Beranda)
@@ -21,26 +51,21 @@ export async function fetchSurvivalLeaderboard(limit = 50) {
   let list = [];
   let loadedFromServer = false;
 
-  // 1a. Primary: V5 server RPC (fast single query, generous 7.5s timeout so mobile/ISP never drops global board!)
-  try {
-    const rpcData = await Promise.race([
-      rpc('get_survival_leaderboard', { p_limit: limit }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 7500)),
-    ]);
-    if (Array.isArray(rpcData)) {
-      loadedFromServer = true;
-      list = rpcData
-        .filter((r) => Number(r.survival_best_score ?? r.total_score ?? 0) > 0)
-        .map((r) => ({
-          userId: r.user_id || r.id,
-          name: r.display_name || 'Pemain',
-          avatarUrl: r.avatar_url || null,
-          avatarEmoji: r.avatar_emoji || 'preset:shades',
-          score: Number(r.survival_best_score ?? r.total_score ?? 0),
-          rounds: Number(r.survival_best_rounds ?? Math.max(1, Math.round(Number(r.total_score || 0) / 180))),
-        }));
-    }
-  } catch {}
+  // 1a. Primary: Clean public RPC (immune to stale/expired user JWTs in returning browsers!)
+  const rpcData = await fetchPublicLeaderboardRpc('get_survival_leaderboard', { p_limit: limit }, 7500);
+  if (Array.isArray(rpcData)) {
+    loadedFromServer = true;
+    list = rpcData
+      .filter((r) => Number(r.survival_best_score ?? r.total_score ?? 0) > 0)
+      .map((r) => ({
+        userId: r.user_id || r.id,
+        name: r.display_name || 'Pemain',
+        avatarUrl: r.avatar_url || null,
+        avatarEmoji: r.avatar_emoji || 'preset:shades',
+        score: Number(r.survival_best_score ?? r.total_score ?? 0),
+        rounds: Number(r.survival_best_rounds ?? Math.max(1, Math.round(Number(r.total_score || 0) / 180))),
+      }));
+  }
 
   // 1b. Only fall back to direct `profiles` query if RPC itself errored/unavailable
   if (!loadedFromServer) {
@@ -111,60 +136,53 @@ export async function fetchSurvivalLeaderboard(limit = 50) {
   return list.slice(0, limit);
 }
 
-/** Save a completed Survival run to Supabase via hardened RPC (with V4 + legacy fallbacks) + local vault. */
-export async function recordSurvivalResult({ score = 0, roundsSurvived = 0 }) {
+/**
+ * Save a completed Survival run:
+ * - Saves to local vault IMMEDIATELY (0ms, never freezes Game Over screen!)
+ * - Syncs to Supabase in background with hard timeouts so stale tokens can NEVER hang the UI.
+ */
+export function recordSurvivalResult({ score = 0, roundsSurvived = 0 }) {
   const safeRounds = Math.max(0, Math.min(500, Math.floor(Number(roundsSurvived) || 0)));
   const maxPossibleScore = safeRounds * 400 + 500;
   const safeScore = Math.max(0, Math.min(maxPossibleScore, Math.floor(Number(score) || 0)));
   const activeProfile = getState().profile;
   const local = recordLocalSurvivalResult(safeScore, safeRounds, activeProfile);
 
-  try {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user?.id) {
-      // Ensure profile row exists first (especially for newly created anonymous Guests)
+  // Fire-and-forget remote sync with strict 5s timeout guard
+  void Promise.race([
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const uid = session?.user?.id;
+      if (!uid) return;
+
       await supabase
         .from('profiles')
         .upsert({
-          id: user.id,
+          id: uid,
           display_name: local.profile?.display_name || 'Pemain',
           avatar_emoji: local.profile?.avatar_emoji || 'preset:shades',
         }, { onConflict: 'id', ignoreDuplicates: true });
 
-      let synced = false;
       try {
         await rpc('record_survival_score', {
           p_score: safeScore,
           p_rounds: safeRounds,
         });
-        synced = true;
-      } catch {}
-
-      if (!synced) {
-        const up = await supabase
+      } catch {
+        await supabase
           .from('profiles')
           .update({
             survival_best_score: local.bestScore,
             survival_best_rounds: local.bestRounds,
             total_score: Math.max(local.profile.total_score || 0, local.bestScore),
           })
-          .eq('id', user.id);
-
-        if (up.error) {
-          // Legacy schema fallback (columns survival_best_* not yet added in Supabase)
-          await supabase
-            .from('profiles')
-            .update({
-              total_score: Math.max(local.profile.total_score || 0, local.bestScore),
-              stages_cleared: Math.max(local.profile.stages_cleared || 0, local.bestRounds),
-            })
-            .eq('id', user.id);
-        }
+          .eq('id', uid);
       }
-    }
-  } catch {}
+    })(),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]).catch(() => {});
 
-  return local;
+  return Promise.resolve(local);
 }
 
 // ============================================================
@@ -175,34 +193,28 @@ export async function fetchRankedLeaderboard(limit = 50) {
   let list = [];
   let loadedFromServer = false;
 
-  // 2a. Primary: V5 `get_ranked_leaderboard` RPC (generous 7.5s timeout so all devices get identical global list)
-  try {
-    const data = await Promise.race([
-      rpc('get_ranked_leaderboard', { p_limit: limit }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 7500)),
-    ]);
-
-    if (Array.isArray(data)) {
-      loadedFromServer = true;
-      list = data
-        .filter((row) => Number(row.rank_stars ?? 0) > 0 || Number(row.wins ?? 0) > 0 || Number(row.losses ?? 0) > 0)
-        .map((row) => {
-          const rawStars = Number(row.rank_stars ?? 0);
-          const wins = Number(row.wins ?? row.ranked_wins ?? 0);
-          const stars = Math.max(0, Math.floor(rawStars > 0 ? rawStars : wins));
-          return {
-            userId: row.user_id || row.id,
-            name: row.display_name || row.player_name || 'Pemain Ranked',
-            avatarUrl: row.avatar_url || null,
-            avatarEmoji: row.avatar_emoji || 'preset:shades',
-            stars,
-            tier: getRankTier(stars),
-            wins,
-            losses: Number(row.losses ?? row.ranked_losses ?? 0),
-          };
-        });
-    }
-  } catch {}
+  // 2a. Primary: Clean public RPC (immune to stale/expired user JWTs in returning browsers!)
+  const data = await fetchPublicLeaderboardRpc('get_ranked_leaderboard', { p_limit: limit }, 7500);
+  if (Array.isArray(data)) {
+    loadedFromServer = true;
+    list = data
+      .filter((row) => Number(row.rank_stars ?? 0) > 0 || Number(row.wins ?? 0) > 0 || Number(row.losses ?? 0) > 0)
+      .map((row) => {
+        const rawStars = Number(row.rank_stars ?? 0);
+        const wins = Number(row.wins ?? row.ranked_wins ?? 0);
+        const stars = Math.max(0, Math.floor(rawStars > 0 ? rawStars : wins));
+        return {
+          userId: row.user_id || row.id,
+          name: row.display_name || row.player_name || 'Pemain Ranked',
+          avatarUrl: row.avatar_url || null,
+          avatarEmoji: row.avatar_emoji || 'preset:shades',
+          stars,
+          tier: getRankTier(stars),
+          wins,
+          losses: Number(row.losses ?? row.ranked_losses ?? 0),
+        };
+      });
+  }
 
   // 2b. Only fall back to direct `profiles` query if RPC errored/unavailable
   if (!loadedFromServer) {

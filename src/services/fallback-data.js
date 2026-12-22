@@ -116,6 +116,26 @@ export const RAW_QUESTION_BANK = [
   { file: 'jomok47', answer: 'Ya Ya Saya Setuju', options: ['Ya Ya Saya Setuju', 'Yasudahlah', 'Alhamdulillah', 'Aku Serius'] },
   { file: 'jomok48', answer: 'Alhamdulillah', options: ['Alhamdulillah', 'Ketawa Karir', 'Tahan Tawak Berat', 'Hytamkann'] },
   { file: 'jomok49', answer: 'Serius Lu', options: ['Serius Lu', 'Aku Serius', 'Otak Dipake', 'Dikira Lucu'] },
+  // Batch 3 — 7 Stiker Tanpa Teks (Zoom 1/8)
+  { file: 'jomok50', answer: 'Nikahan Jendral Reja', options: ['Nikahan Jendral Reja', 'Lift Bareng Machi', 'Foto Bertiga Yae Miko', 'Jendral Rusdi II'] },
+  { file: 'jomok51', answer: 'Foto Bertiga Yae Miko', options: ['Foto Bertiga Yae Miko', 'Lift Bareng Machi', 'Nikahan Jendral Reja', 'Nongkrong Sarungan'] },
+  { file: 'jomok52', answer: 'Lift Bareng Machi', options: ['Lift Bareng Machi', 'Nikahan Jendral Reja', 'Foto Bertiga Yae Miko', 'Ustadz Suki'] },
+  { file: 'jomok53', answer: 'Sarungan Di Sekolah', options: ['Sarungan Di Sekolah', 'Nongkrong Sarungan', 'Ustadz Suki', 'Bang Jepang Polos'] },
+  { file: 'jomok54', answer: 'Nongkrong Sarungan', options: ['Nongkrong Sarungan', 'Sarungan Di Sekolah', 'Motor Palestina', 'Bang Jepang Israel'] },
+  { file: 'jomok55', answer: 'Ustadz Suki', options: ['Ustadz Suki', 'Sarungan Di Sekolah', 'Marinir TNI Mas Amba', 'Jendral Rusdi II'] },
+  { file: 'jomok56', answer: 'Marinir TNI Mas Amba', options: ['Marinir TNI Mas Amba', 'Jendral Rusdi II', 'Mas Fuad Sparta', 'Ustadz Suki'] },
+  // Batch 3 — 8 Stiker Dengan Teks (Mode Sensor)
+  { file: 'jomok57', answer: '500 Days Of Machi', options: ['500 Days Of Machi', 'Ragnamok Serang', 'Ayam Goreng Jumbo Asli Ngawi', 'Luar Biasa'] },
+  { file: 'jomok58', answer: 'Apa Tuh', options: ['Apa Tuh', 'Ape Tu Woi', 'Bentar Gua Cek', 'Serius Lu'] },
+  { file: 'jomok59', answer: 'Wleeee', options: ['Wleeee', 'Mengejek', 'Ketawa Karir', 'Tahan Tawak Berat'] },
+  { file: 'jomok60', answer: 'Mengejek', options: ['Mengejek', 'Wleeee', 'Dikira Lucu', 'Tahan Tawak Berat'] },
+  { file: 'jomok61', answer: 'Luar Biasa', options: ['Luar Biasa', 'Alhamdulillah', 'Lapor Pak', 'Ya Ya Saya Setuju'] },
+  { file: 'jomok62', answer: 'Bentar Gua Cek', options: ['Bentar Gua Cek', 'Sedang Sibuk', 'Apa Tuh', 'Lapor Pak'] },
+  { file: 'jomok63', answer: 'Ragnamok Serang', options: ['Ragnamok Serang', 'Hytamkann', '500 Days Of Machi', 'Bersiaplah'] },
+  { file: 'jomok64', answer: 'Lapor Pak', options: ['Lapor Pak', 'Aku Bilangin Ke Polisi', 'Bentar Gua Cek', 'Luar Biasa'] },
+  // Batch 4 — 1 Teks Sensor + 1 Zoom 1/8
+  { file: 'jomok65', answer: 'Sedih Bgt Woi', options: ['Sedih Bgt Woi', 'Tertawa Tapi Terluka', 'Yasudahlah', 'Cemas'] },
+  { file: 'jomok66', answer: 'Polres Ngawi Amba', options: ['Polres Ngawi Amba', 'Jendral Rusdi II', 'Marinir TNI Mas Amba', 'Nikahan Jendral Reja'] },
 ];
 
 // Strictly separate textless stickers (Zoom 1/6 ONLY) from text stickers (Censored Text ONLY)
@@ -150,6 +170,8 @@ const RAW_VIDEO_STICKERS = [
   { slug: 'video-sticker-7', title: 'Jomok Teriak',        duration: '0:05' },
   { slug: 'video-sticker-8', title: 'DJ Mas Amba',         duration: '0:08' },
   { slug: 'video-sticker-9', title: 'Hahahahha',           duration: '0:05' },
+  { slug: 'video-sticker-10', title: 'Konvoi Motor',       duration: '0:12' },
+  { slug: 'video-sticker-11', title: 'Melotot Kaget Lu',   duration: '0:08' },
 ];
 
 export const DEFAULT_VIDEO_AUDIO_QUESTIONS = RAW_VIDEO_STICKERS.map((item, idx) => {

@@ -4,12 +4,102 @@
  */
 import './style.css';
 
-import { onAuthStateChange, getSession } from './services/supabase.js';
-import { loadProfile, getState, clearSession } from './state/store.js';
+import { onAuthStateChange, getSession, signInAnonymouslyAsGuest, supabase } from './services/supabase.js';
+import { loadProfile, getState, setState, applyProfile, clearSession } from './state/store.js';
+import { getOrCreateGuestIdentity, updateLocalProfile, saveGuestProfileSnapshot } from './services/fallback-data.js';
 import * as router from './state/router.js';
 import { setSoundEnabled } from './lib/audio.js';
 import { initTheme } from './lib/theme.js';
 import { initOnlinePresence } from './services/presence.js';
+
+const CLIENT_STORAGE_REV = '2026-12-22-v7';
+
+/**
+ * Auto-heal returning browsers that opened older versions of Tesimok:
+ * - Unregister any stale legacy Service Workers
+ * - Clear obsolete local leaderboard/flag caches without wiping user's saved Guest Vault
+ */
+function healReturningBrowser() {
+  try {
+    if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => r.unregister().catch(() => {}));
+      }).catch(() => {});
+    }
+  } catch {}
+
+  try {
+    sessionStorage.removeItem('tesimok_anon_disabled');
+    if (localStorage.getItem('tesimok_client_rev') !== CLIENT_STORAGE_REV) {
+      localStorage.removeItem('tesimok_local_board_v1');
+      localStorage.setItem('tesimok_client_rev', CLIENT_STORAGE_REV);
+    }
+  } catch {}
+}
+
+/**
+ * If a returning browser holds a legacy local-only Guest ID (`guest-...`, created before Anonymous Auth was enabled)
+ * OR its Supabase session expired, silently upgrade it to a real Anonymous Supabase session
+ * while preserving the exact Guest#NNNNN name, stars, and survival best score!
+ */
+async function ensureHealthyGuestSession() {
+  const { user, profile } = getState();
+  if (!profile) return;
+
+  const isGuest = Boolean(
+    profile.is_guest
+    || user?.is_anonymous
+    || user?.is_guest
+    || String(user?.id || '').startsWith('guest-')
+    || String(profile.display_name || '').startsWith('Guest#'),
+  );
+  if (!isGuest) return;
+
+  let session = null;
+  try {
+    session = await Promise.race([
+      getSession(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]);
+  } catch {}
+
+  const needsUpgrade = !session?.user || String(user?.id || '').startsWith('guest-');
+  if (!needsUpgrade) return;
+
+  try {
+    const guest = getOrCreateGuestIdentity();
+    const res = await Promise.race([
+      signInAnonymouslyAsGuest(profile.display_name || guest.display_name, profile.avatar_emoji || guest.avatar_emoji),
+      new Promise((resolve) => setTimeout(() => resolve({ data: null, error: new Error('timeout') }), 3500)),
+    ]);
+    if (!res?.error && res?.data?.user) {
+      const upgradedUser = res.data.user;
+      const upgradedProfile = updateLocalProfile({
+        ...profile,
+        id: upgradedUser.id,
+        is_guest: true,
+      });
+      saveGuestProfileSnapshot(upgradedProfile);
+      setState({ user: upgradedUser, profile: upgradedProfile, ready: true });
+      applyProfile(upgradedProfile);
+
+      await supabase
+        .from('profiles')
+        .upsert({
+          id: upgradedUser.id,
+          display_name: upgradedProfile.display_name,
+          avatar_emoji: upgradedProfile.avatar_emoji || 'preset:shades',
+        }, { onConflict: 'id' });
+
+      if ((upgradedProfile.survival_best_score || 0) > 0) {
+        await supabase.rpc('record_survival_score', {
+          p_score: upgradedProfile.survival_best_score,
+          p_rounds: upgradedProfile.survival_best_rounds || 0,
+        }).catch(() => {});
+      }
+    }
+  } catch {}
+}
 
 // ============================================================
 // Route Registry (3 Core Pages + Survival Arena + Profile + Auth)
@@ -32,6 +122,7 @@ router.register('leaderboard', () => import('./screens/home.js').then((m) => m.H
 // ============================================================
 
 async function boot() {
+  healReturningBrowser();
   initTheme();
   initOnlinePresence();
   showSplash();
@@ -42,7 +133,9 @@ async function boot() {
   if (hasCached) {
     setSoundEnabled(existing.profile.sound_enabled !== false);
     router.start('home');
-    loadProfile().catch(() => {});
+    ensureHealthyGuestSession().finally(() => {
+      loadProfile().catch(() => {});
+    });
   }
 
   onAuthStateChange(async (event, session) => {

@@ -211,3 +211,4 @@ export async function callFunction(name, body = {}) {
 }
 
 export const SUPABASE_URL = supabaseUrl;
+export const SUPABASE_ANON_KEY = supabaseAnonKey;

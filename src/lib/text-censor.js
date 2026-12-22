@@ -23,6 +23,14 @@ export const TEXTLESS_STICKER_FILES = new Set([
   'jomok37',
   'jomok38',
   'jomok39',
+  'jomok50',
+  'jomok51',
+  'jomok52',
+  'jomok53',
+  'jomok54',
+  'jomok55',
+  'jomok56',
+  'jomok66',
 ]);
 
 /**
@@ -76,6 +84,15 @@ export const STICKER_CENSOR_MAP = {
   jomok47: [{ top: 84, left: 0, width: 100, height: 16 }],
   jomok48: [{ top: 83, left: 4, width: 92,  height: 17 }],
   jomok49: [{ top: 74, left: 4, width: 92,  height: 26 }],
+  jomok57: [{ top: 3,  left: 11, width: 76,  height: 31 }],
+  jomok58: [{ top: 75, left: 0,  width: 91,  height: 23 }],
+  jomok59: [{ top: 80, left: 4,  width: 91,  height: 20 }],
+  jomok60: [{ top: 77, left: 0,  width: 95,  height: 22 }],
+  jomok61: [{ top: 80, left: 0,  width: 100, height: 20 }],
+  jomok62: [{ top: 77, left: 4,  width: 90,  height: 23 }],
+  jomok63: [{ top: 84, left: 0,  width: 100, height: 16 }],
+  jomok64: [{ top: 82, left: 1,  width: 96,  height: 18 }],
+  jomok65: [{ top: 82, left: 0,  width: 100, height: 18 }],
 };
 
 export function extractStickerFileKey(q) {

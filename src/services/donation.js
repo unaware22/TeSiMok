@@ -6,6 +6,7 @@
  * - Subscribes to Supabase Realtime so newly paid donations appear LIVE automatically
  */
 import { supabase, rpc } from './supabase.js';
+import { fetchProfilesMap } from './profile.js';
 import { MUANI_PRICE_IDR, TAKO_URL } from '../config/game.js';
 import { getState } from '../state/store.js';
 import { sanitizeAvatarUrl, sanitizeDisplayName, sanitizeMessage, checkRateLimit } from '../lib/security.js';
@@ -85,11 +86,23 @@ export async function fetchRecentDonations(limit = 30) {
     }
 
     if (!res.error && Array.isArray(res.data)) {
-      return res.data.map((r) => ({
-        ...r,
-        donor_avatar_url: cleanDonorUrl(r.donor_avatar_url),
-        power_ups: normalizePowerUps(r.power_ups),
-      }));
+      const userIds = res.data.map((r) => r.user_id).filter(Boolean);
+      const profilesMap = userIds.length > 0
+        ? await Promise.race([
+            fetchProfilesMap(userIds),
+            new Promise((resolve) => setTimeout(() => resolve({}), 2200)),
+          ]).catch(() => ({}))
+        : {};
+
+      return res.data.map((r) => {
+        const liveProf = r.user_id ? profilesMap[r.user_id] : null;
+        return {
+          ...r,
+          donor_avatar_url: cleanDonorUrl(liveProf?.avatar_url) || cleanDonorUrl(r.donor_avatar_url),
+          donor_avatar_emoji: liveProf?.avatar_emoji || r.donor_avatar_emoji || 'preset:shades',
+          power_ups: normalizePowerUps(r.power_ups),
+        };
+      });
     }
   } catch {}
 
@@ -107,18 +120,29 @@ export async function fetchDonationLeaderboard(limit = 50) {
       new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000)),
     ]);
     if (Array.isArray(data) && data.length > 0) {
-      return data.map((row) => ({
-        donorKey: row.donor_key || row.user_id || row.donor_name,
-        userId: row.user_id || null,
-        name: row.donor_name || 'Donatur',
-        avatarUrl: cleanDonorUrl(row.donor_avatar_url),
-        avatarEmoji: row.donor_avatar_emoji || 'preset:shades',
-        totalMuani: Number(row.total_muani || 0),
-        totalIdr: Number(row.total_idr || Number(row.total_muani || 0) * MUANI_PRICE_IDR),
-        donationCount: Number(row.donation_count || 1),
-        latestMessage: row.latest_message || '',
-        powerUps: normalizePowerUps(row.power_ups),
-      }));
+      const userIds = data.map((row) => row.user_id).filter(Boolean);
+      const profilesMap = userIds.length > 0
+        ? await Promise.race([
+            fetchProfilesMap(userIds),
+            new Promise((resolve) => setTimeout(() => resolve({}), 2200)),
+          ]).catch(() => ({}))
+        : {};
+
+      return data.map((row) => {
+        const liveProf = row.user_id ? profilesMap[row.user_id] : null;
+        return {
+          donorKey: row.donor_key || row.user_id || row.donor_name,
+          userId: row.user_id || null,
+          name: row.donor_name || 'Donatur',
+          avatarUrl: cleanDonorUrl(liveProf?.avatar_url) || cleanDonorUrl(row.donor_avatar_url),
+          avatarEmoji: liveProf?.avatar_emoji || row.donor_avatar_emoji || 'preset:shades',
+          totalMuani: Number(row.total_muani || 0),
+          totalIdr: Number(row.total_idr || Number(row.total_muani || 0) * MUANI_PRICE_IDR),
+          donationCount: Number(row.donation_count || 1),
+          latestMessage: row.latest_message || '',
+          powerUps: normalizePowerUps(row.power_ups),
+        };
+      });
     }
   } catch {}
 

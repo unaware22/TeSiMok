@@ -180,12 +180,16 @@ function compressAvatarImage(file, size = 256) {
         const sy = (img.height - side) / 2;
         ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
 
-        const mime = 'image/webp';
-        const dataUrl = canvas.toDataURL(mime, 0.84);
+        // Prefer WebP; if browser doesn't support WebP encoding (falls back to huge PNG), encode as compact JPEG!
+        let mime = 'image/webp';
+        let dataUrl = canvas.toDataURL(mime, 0.84);
+        if (!dataUrl.startsWith('data:image/webp')) {
+          mime = 'image/jpeg';
+          dataUrl = canvas.toDataURL(mime, 0.84);
+        }
         canvas.toBlob(
           (blob) => {
-            if (!blob) {
-              // Fallback to JPEG if webp unsupported
+            if (!blob || blob.type === 'image/png') {
               canvas.toBlob((jpgBlob) => {
                 resolve({ blob: jpgBlob, dataUrl: canvas.toDataURL('image/jpeg', 0.84) });
               }, 'image/jpeg', 0.84);

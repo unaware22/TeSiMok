@@ -22,7 +22,7 @@ const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g;
 export function sanitizeAvatarUrl(url) {
   if (!url || typeof url !== 'string') return null;
   const trimmed = url.trim();
-  if (!trimmed || trimmed.length > 260000) return null;
+  if (!trimmed || trimmed.length > 300000) return null;
 
   if (trimmed.startsWith('/stickers/') || trimmed.startsWith('/brand/')) {
     return null;

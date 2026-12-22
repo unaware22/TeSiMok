@@ -430,9 +430,6 @@ export function DonationScreen() {
                                   isMe ? el('span', { class: 'tag tag--accent' }, 'Kamu') : null,
                                   renderPowerUpBadges(pus),
                                 ),
-                                donor.latestMessage
-                                  ? renderMessageNode(donor.latestMessage, pus)
-                                  : el('div', { class: 'lb-sub' }, `${donor.donationCount}x dukungan`),
                               ),
                             ),
                             el('span', { class: 'lb-num lb-num--muted lb-col-hide-sm' }, formatRupiah(donor.totalIdr)),
@@ -443,40 +440,7 @@ export function DonationScreen() {
                     ),
             ),
 
-            // Social Media Support Card (Instagram & TikTok)
-            el('section', { class: 'panel stack gap-3', 'aria-label': 'Dukungan media sosial' },
-              el('h2', { class: 'panel__title' }, 'Media sosial'),
-              el('div', { class: 'social-support-grid' },
-                el('a', {
-                  class: 'social-link-card social-link-card--ig',
-                  href: 'https://www.instagram.com/adityanl_/',
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                },
-                  el('span', { class: 'social-link-card__icon' }, IconInstagram({ size: 20 })),
-                  el('div', { class: 'grow' },
-                    el('div', { class: 'social-link-card__platform' }, 'Instagram'),
-                    el('div', { class: 'social-link-card__handle t-mono' }, '@adityanl_'),
-                  ),
-                  el('span', { class: 'social-link-card__ext' }, IconExternal({ size: 14 })),
-                ),
-                el('a', {
-                  class: 'social-link-card social-link-card--tt',
-                  href: 'https://www.tiktok.com/@keigawok',
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                },
-                  el('span', { class: 'social-link-card__icon' }, IconTikTok({ size: 20 })),
-                  el('div', { class: 'grow' },
-                    el('div', { class: 'social-link-card__platform' }, 'TikTok'),
-                    el('div', { class: 'social-link-card__handle t-mono' }, '@keigawok'),
-                  ),
-                  el('span', { class: 'social-link-card__ext' }, IconExternal({ size: 14 })),
-                ),
-              ),
-            ),
-
-            // Recent Supporters Feed (with Power Up visual highlights + clickable Hidden Messages)
+            // Recent Supporters Feed (ABOVE Media sosial — shows custom profile photo & donor message!)
             recent.length > 0
               ? el('section', { class: 'panel panel--flush', 'aria-label': 'Pesan donatur terbaru' },
                   el('div', { class: 'panel__head' },
@@ -511,6 +475,39 @@ export function DonationScreen() {
                   }),
                 )
               : null,
+
+            // Social Media Support Card (Instagram & TikTok — positioned below Pesan donatur terbaru)
+            el('section', { class: 'panel stack gap-3', 'aria-label': 'Dukungan media sosial' },
+              el('h2', { class: 'panel__title' }, 'Media sosial'),
+              el('div', { class: 'social-support-grid' },
+                el('a', {
+                  class: 'social-link-card social-link-card--ig',
+                  href: 'https://www.instagram.com/adityanl_/',
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                },
+                  el('span', { class: 'social-link-card__icon' }, IconInstagram({ size: 20 })),
+                  el('div', { class: 'grow' },
+                    el('div', { class: 'social-link-card__platform' }, 'Instagram'),
+                    el('div', { class: 'social-link-card__handle t-mono' }, '@adityanl_'),
+                  ),
+                  el('span', { class: 'social-link-card__ext' }, IconExternal({ size: 14 })),
+                ),
+                el('a', {
+                  class: 'social-link-card social-link-card--tt',
+                  href: 'https://www.tiktok.com/@keigawok',
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                },
+                  el('span', { class: 'social-link-card__icon' }, IconTikTok({ size: 20 })),
+                  el('div', { class: 'grow' },
+                    el('div', { class: 'social-link-card__platform' }, 'TikTok'),
+                    el('div', { class: 'social-link-card__handle t-mono' }, '@keigawok'),
+                  ),
+                  el('span', { class: 'social-link-card__ext' }, IconExternal({ size: 14 })),
+                ),
+              ),
+            ),
           ),
         ),
       ],

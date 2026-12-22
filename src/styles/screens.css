@@ -51,6 +51,101 @@
   border: 1px solid var(--border-mid);
   background-color: #C21C25;
   box-shadow: var(--shadow-md);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.hero-square:active {
+  cursor: grabbing;
+}
+
+.hero-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  z-index: 1;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.hero-slide--active {
+  opacity: 1;
+  z-index: 3;
+  pointer-events: auto;
+}
+
+.hero-slide--enter-next {
+  animation: heroSlideInNext 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.hero-slide--exit-next {
+  opacity: 1;
+  z-index: 2;
+  animation: heroSlideOutNext 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.hero-slide--enter-prev {
+  animation: heroSlideInPrev 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.hero-slide--exit-prev {
+  opacity: 1;
+  z-index: 2;
+  animation: heroSlideOutPrev 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes heroSlideInNext {
+  0%   { opacity: 0.25; transform: translate3d(26%, 0, 0) scale(1.06); }
+  100% { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes heroSlideOutNext {
+  0%   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(-18%, 0, 0) scale(0.95); }
+}
+
+@keyframes heroSlideInPrev {
+  0%   { opacity: 0.25; transform: translate3d(-26%, 0, 0) scale(1.06); }
+  100% { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes heroSlideOutPrev {
+  0%   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(18%, 0, 0) scale(0.95); }
+}
+
+.hero-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(15, 14, 13, 0.42);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.hero-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease;
+}
+
+.hero-dot--active {
+  width: 22px;
+  background: #F5D52A;
 }
 
 .hero-square__img {
@@ -58,6 +153,7 @@
   height: 100%;
   object-fit: cover;
   object-position: center top;
+  display: block;
 }
 
 .play-below-btn {

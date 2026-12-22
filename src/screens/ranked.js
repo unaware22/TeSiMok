@@ -20,7 +20,7 @@ import {
 } from '../services/battle.js';
 import { fetchRankedLeaderboard } from '../services/leaderboard.js';
 import { pickModeQuestions, formatOptionText } from '../services/stages.js';
-import { resolveKnownCensorBoxes, detectMemeTextBoxes, mountCensorBoxes } from '../lib/text-censor.js';
+import { isTextlessSticker, resolveKnownCensorBoxes, detectMemeTextBoxes, mountCensorBoxes } from '../lib/text-censor.js';
 import { STAR_RAISING_MAX, PROTECTION_MAX } from '../services/fallback-data.js';
 import { getOnlineCount } from '../services/presence.js';
 import {
@@ -36,6 +36,25 @@ import { getState, applyProfile, clearSession } from '../state/store.js';
 import * as router from '../state/router.js';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
+const RANKED_ZOOM_ORIGINS = [
+  { x: '14%', y: '18%' },
+  { x: '38%', y: '18%' },
+  { x: '62%', y: '18%' },
+  { x: '86%', y: '18%' },
+  { x: '14%', y: '80%' },
+  { x: '38%', y: '80%' },
+  { x: '62%', y: '80%' },
+  { x: '86%', y: '80%' },
+];
+
+function pickDeterministicZoomOrigin(q) {
+  const seed = String(q?.id || q?.file || q?.correct_answer || '0');
+  let h = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    h = ((h * 31) + seed.charCodeAt(i)) >>> 0;
+  }
+  return RANKED_ZOOM_ORIGINS[h % RANKED_ZOOM_ORIGINS.length];
+}
 
 export function RankedScreen() {
   let isMounted = true;
@@ -480,9 +499,16 @@ export function RankedScreen() {
 
     // Briefly reveal opponent's current sticker before advancing ONLY opponent's question!
     const oppBox = document.getElementById('opp-frag-box');
+    const oppImg = document.getElementById('opp-frag');
     const oppPanel = document.getElementById('opp-duel-panel');
     if (oppBox) {
       oppBox.querySelectorAll('.censor-box').forEach((b) => b.classList.add('censor-box--hidden'));
+    }
+    if (oppImg && oppImg.dataset.zoomed === '1') {
+      oppImg.style.objectFit = 'contain';
+      oppImg.style.transition = 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)';
+      oppImg.style.transform = 'scale(1)';
+      oppImg.dataset.zoomed = '0';
     }
     if (oppPanel) {
       oppPanel.classList.remove('duel-panel--opp-hit', 'duel-panel--opp-miss');
@@ -676,11 +702,17 @@ export function RankedScreen() {
     if (!q || !imgEl || !boxEl) return;
     const knownBoxes = resolveKnownCensorBoxes(q);
 
-    // Clean up any previous silent video sticker inside this duel box
+    // Clean up any previous censor overlays, zoom transforms, and silent video stickers
+    boxEl.querySelectorAll('.censor-box').forEach((b) => b.remove());
     boxEl.querySelectorAll('video.duel-frag__video').forEach((v) => {
       try { v.pause(); } catch {}
       v.remove();
     });
+    imgEl.style.transition = 'none';
+    imgEl.style.transform = '';
+    imgEl.style.transformOrigin = '';
+    imgEl.style.objectFit = 'contain';
+    imgEl.dataset.zoomed = '0';
 
     if (q.video_url) {
       imgEl.style.display = 'none';
@@ -707,6 +739,17 @@ export function RankedScreen() {
     imgEl.style.display = '';
     const imgUrl = q.full_image_url || q.blank_image_url || q.imageUrl;
     imgEl.src = imgUrl;
+
+    // Textless stickers (e.g. jomok19, Mas Rusdi jomok30, etc.) -> strictly 1/8 Zoom mechanic, NEVER censor boxes!
+    if (isTextlessSticker(q)) {
+      const origin = pickDeterministicZoomOrigin(q);
+      imgEl.style.visibility = 'visible';
+      imgEl.style.objectFit = 'cover';
+      imgEl.style.transformOrigin = `${origin.x} ${origin.y}`;
+      imgEl.style.transform = 'scale(3.15)';
+      imgEl.dataset.zoomed = '1';
+      return;
+    }
 
     if (knownBoxes) {
       imgEl.style.visibility = 'visible';
@@ -775,10 +818,17 @@ export function RankedScreen() {
       else if (b === btn && !isCorrect) b.classList.add('duel-opt--wrong');
     });
 
-    // Reveal ONLY your own uncensored sticker (opponent's sticker stays untouched!)
+    // Reveal ONLY your own sticker (uncensor text OR zoom out 1/8 crop; opponent's sticker stays untouched!)
     const myBox = document.getElementById('my-frag-box');
+    const myImg = document.getElementById('my-frag');
     if (myBox) {
       myBox.querySelectorAll('.censor-box').forEach((b) => b.classList.add('censor-box--hidden'));
+    }
+    if (myImg && myImg.dataset.zoomed === '1') {
+      myImg.style.objectFit = 'contain';
+      myImg.style.transition = 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)';
+      myImg.style.transform = 'scale(1)';
+      myImg.dataset.zoomed = '0';
     }
 
     const myPanel = document.querySelector('.duel-panel--me');

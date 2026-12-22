@@ -60,7 +60,7 @@ function cleanAvatarUrl(val) {
   if (typeof val !== 'string') return null;
   const s = val.trim();
   if (/^https:\/\/[^\s"'<>]+$/i.test(s)) return s.slice(0, 500);
-  if (/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length < 180_000) return s;
+  if (/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length < 300_000) return s;
   return null;
 }
 
@@ -98,7 +98,7 @@ export default async function handler(req, res) {
   }
 
   const contentLen = Number(req.headers['content-length'] || 0);
-  if (contentLen > 240_000) {
+  if (contentLen > 360_000) {
     return res.status(413).json({ error: 'Payload terlalu besar' });
   }
 

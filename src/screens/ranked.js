@@ -282,13 +282,14 @@ export function RankedScreen() {
       match.pollId = setInterval(async () => {
         try {
           const snap = await getBattleState(battleId);
-          if (snap.opponent_joined && snap.status !== 'waiting') {
+          if (snap && (snap.opponent_joined || (snap.status && snap.status !== 'waiting'))) {
             onMatchedRealPlayer();
           }
         } catch {}
-      }, MATCH_POLL_INTERVAL_MS);
+      }, Math.min(1200, MATCH_POLL_INTERVAL_MS));
 
-      // Only for 1st/2nd Ranked match ever: fallback to warm-up bot if no human joins in 5.5s
+      // Match #1 & #2: warm-up bot after 4.5s if no human joins.
+      // Match #3+: prioritize real humans first for 15s, then offer instant option so player is NEVER stuck forever!
       if (match.allowWarmupBot) {
         match.botTimer = setTimeout(() => {
           if (isMounted && match.view === 'searching') {
@@ -298,7 +299,16 @@ export function RankedScreen() {
             if (id && r === 'player_a') cancelQueue(id).catch(() => {});
             startWarmupOpponent();
           }
-        }, 5500);
+        }, 4500);
+      } else {
+        match.botTimer = setTimeout(() => {
+          if (isMounted && match.view === 'searching') {
+            const note = document.getElementById('search-status-note');
+            if (note) {
+              note.textContent = `Belum ada pemain asli lain yang antre saat ini (${getOnlineCount()} online). Tetap menunggu lawan asli...`;
+            }
+          }
+        }, 12000);
       }
     } catch (err) {
       console.warn('[ranked] matchmaking queue info:', err.message);
@@ -360,17 +370,21 @@ export function RankedScreen() {
   }
 
   async function onMatchedRealPlayer() {
+    if (!isMounted || match.finished || match.view !== 'searching') return;
+    match.view = 'arena';
     cleanupRealtime();
-    if (!isMounted || match.finished) return;
 
     try {
-      const snap = await getBattleState(match.battleId);
-      match.endsAt = snap.ends_at;
-      match.opponent = await fetchOpponent(match.battleId, match.myId);
-      match.questions = await fetchBattleQuestions(match.battleId);
-      if (!match.questions?.length) {
-        match.questions = await pickModeQuestions('censored_text', 24);
-      }
+      const [snap, opp, qs] = await Promise.all([
+        getBattleState(match.battleId).catch(() => null),
+        fetchOpponent(match.battleId, match.myId).catch(() => null),
+        fetchBattleQuestions(match.battleId).catch(() => []),
+      ]);
+      if (!isMounted || match.finished) return;
+
+      match.endsAt = snap?.ends_at || new Date(Date.now() + BATTLE_DURATION_SECONDS * 1000).toISOString();
+      match.opponent = opp || { id: 'opp', display_name: 'Lawan Ranked', avatar_url: null, avatar_emoji: 'preset:shades', rank_stars: 0 };
+      match.questions = qs?.length ? qs : await pickModeQuestions('censored_text', 24);
 
       sfx.battleStart();
       toast('Lawan ditemukan', 'ok', 1500);
@@ -380,6 +394,7 @@ export function RankedScreen() {
       renderMyQuestion();
       renderOppQuestion();
     } catch (err) {
+      match.view = 'hub';
       toast(err.message || 'Gagal memulai pertandingan', 'bad');
       renderHub();
     }
@@ -1057,6 +1072,9 @@ export function RankedScreen() {
   }
 
   return () => {
+    if (match.view === 'searching' && match.battleId && match.role === 'player_a') {
+      cancelQueue(match.battleId).catch(() => {});
+    }
     isMounted = false;
     match.finished = true;
     cleanupRealtime();

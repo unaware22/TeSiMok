@@ -61,7 +61,8 @@ function mergeUniqueByUrl(primaryList, fallbackList) {
   return merged;
 }
 
-async function ensurePoolsLoaded() {
+function initLocalPools() {
+  if (zoomPool && censoredPool && videoPool && videoTextPool) return;
   const defaultStatic = partitionStaticPools(DEFAULT_QUESTIONS);
   const defaultVideo = DEFAULT_VIDEO_AUDIO_QUESTIONS.map(normaliseVideoQuestion);
   const defaultVideoText = DEFAULT_VIDEO_TEXT_QUESTIONS.map((q) => ({
@@ -74,86 +75,100 @@ async function ensurePoolsLoaded() {
     censor_boxes: resolveKnownCensorBoxes(q),
   }));
 
-  if (!zoomPool || !censoredPool) {
-    zoomPool = defaultStatic.z;
-    censoredPool = defaultStatic.c;
-  }
-  if (!videoPool) {
-    videoPool = defaultVideo;
-  }
-  if (!videoTextPool) {
-    videoTextPool = defaultVideoText;
-  }
+  zoomPool = defaultStatic.z;
+  censoredPool = defaultStatic.c;
+  videoPool = defaultVideo;
+  videoTextPool = defaultVideoText;
+}
 
-  if (syncedOnce) return;
+let bgSyncPromise = null;
 
-  try {
-    const res = await Promise.race([
-      supabase
-        .from('questions')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(200),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000)),
-    ]);
+function triggerBackgroundQuestionsSync() {
+  if (syncedOnce || bgSyncPromise) return;
+  const defaultStatic = partitionStaticPools(DEFAULT_QUESTIONS);
+  const defaultVideo = DEFAULT_VIDEO_AUDIO_QUESTIONS.map(normaliseVideoQuestion);
+  const defaultVideoText = DEFAULT_VIDEO_TEXT_QUESTIONS.map((q) => ({
+    ...normaliseQuestion(q, DEFAULT_VIDEO_TEXT_QUESTIONS),
+    sticker_type: 'video_censored_text',
+    has_text: true,
+    has_audio: false,
+    video_url: q.video_url,
+    poster_url: q.poster_url || q.full_image_url,
+    censor_boxes: resolveKnownCensorBoxes(q),
+  }));
 
-    if (!res.error && Array.isArray(res.data)) {
-      syncedOnce = true;
+  bgSyncPromise = (async () => {
+    try {
+      const res = await Promise.race([
+        supabase
+          .from('questions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(200),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4500)),
+      ]);
 
-      if (res.data.length > 0) {
-        // 1. Special real moving Video + Audio stickers (must have video_url)
-        const dbVideo = res.data
-          .filter((r) => r.sticker_type === 'video_audio' && r.video_url)
-          .map(normaliseVideoQuestion);
-        if (dbVideo.length > 0) {
-          videoPool = mergeUniqueByUrl(dbVideo, defaultVideo);
-        }
+      if (!res.error && Array.isArray(res.data)) {
+        syncedOnce = true;
 
-        // 1b. Silent Moving Video + Censored Text stickers
-        const dbVideoText = res.data
-          .filter((r) => r.sticker_type === 'video_censored_text' && r.video_url)
-          .map((q) => ({
-            ...normaliseQuestion(q, DEFAULT_VIDEO_TEXT_QUESTIONS),
-            sticker_type: 'video_censored_text',
-            has_text: true,
-            has_audio: false,
-            video_url: q.video_url,
-            poster_url: q.poster_url || q.full_image_url,
-            censor_boxes: resolveKnownCensorBoxes(q),
-          }));
-        if (dbVideoText.length > 0) {
-          videoTextPool = mergeUniqueByUrl(dbVideoText, defaultVideoText);
-        }
+        if (res.data.length > 0) {
+          const dbVideo = res.data
+            .filter((r) => r.sticker_type === 'video_audio' && r.video_url)
+            .map(normaliseVideoQuestion);
+          if (dbVideo.length > 0) {
+            videoPool = mergeUniqueByUrl(dbVideo, defaultVideo);
+          }
 
-        // 2. Static image stickers: merge DB rows with built-in stickers (DB newest first!)
-        //    so adding even 1 single new sticker in Supabase immediately appears in-game.
-        const dbStatic = res.data
-          .filter((r) => r.sticker_type !== 'video_audio' && r.sticker_type !== 'video_censored_text')
-          .map((q) => {
-            let fullUrl = q.full_image_url || null;
-            if (q.fragment_url) {
-              const m = q.fragment_url.match(/frag_([^/]+)\.webp$/i);
-              if (m && !fullUrl) fullUrl = `/stickers/${m[1]}.webp`;
-            }
-            const resolvedFull = fullUrl || q.blank_image_url || q.fragment_url;
-            return {
-              ...q,
-              full_image_url: resolvedFull,
-              blank_image_url: resolvedFull,
-            };
-          })
-          .filter((q) => Boolean(q.full_image_url));
+          const dbVideoText = res.data
+            .filter((r) => r.sticker_type === 'video_censored_text' && r.video_url)
+            .map((q) => ({
+              ...normaliseQuestion(q, DEFAULT_VIDEO_TEXT_QUESTIONS),
+              sticker_type: 'video_censored_text',
+              has_text: true,
+              has_audio: false,
+              video_url: q.video_url,
+              poster_url: q.poster_url || q.full_image_url,
+              censor_boxes: resolveKnownCensorBoxes(q),
+            }));
+          if (dbVideoText.length > 0) {
+            videoTextPool = mergeUniqueByUrl(dbVideoText, defaultVideoText);
+          }
 
-        if (dbStatic.length > 0) {
-          const { z, c } = partitionStaticPools(dbStatic);
-          zoomPool = mergeUniqueByUrl(z, defaultStatic.z);
-          censoredPool = mergeUniqueByUrl(c, defaultStatic.c);
+          const dbStatic = res.data
+            .filter((r) => r.sticker_type !== 'video_audio' && r.sticker_type !== 'video_censored_text')
+            .map((q) => {
+              let fullUrl = q.full_image_url || null;
+              if (q.fragment_url) {
+                const m = q.fragment_url.match(/frag_([^/]+)\.webp$/i);
+                if (m && !fullUrl) fullUrl = `/stickers/${m[1]}.webp`;
+              }
+              const resolvedFull = fullUrl || q.blank_image_url || q.fragment_url;
+              return {
+                ...q,
+                full_image_url: resolvedFull,
+                blank_image_url: resolvedFull,
+              };
+            })
+            .filter((q) => Boolean(q.full_image_url));
+
+          if (dbStatic.length > 0) {
+            const { z, c } = partitionStaticPools(dbStatic);
+            zoomPool = mergeUniqueByUrl(defaultStatic.z, z);
+            censoredPool = mergeUniqueByUrl(defaultStatic.c, c);
+          }
         }
       }
+    } catch {}
+    finally {
+      bgSyncPromise = null;
     }
-  } catch {
-    // Do NOT lock syncedOnce on transient timeout/network error so next round can retry
-  }
+  })();
+}
+
+async function ensurePoolsLoaded() {
+  // Instant 0ms startup using all 60 local stickers in public/ — NEVER block Round 1 on Supabase!
+  initLocalPools();
+  triggerBackgroundQuestionsSync();
 }
 
 /**

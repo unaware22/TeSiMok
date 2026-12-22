@@ -81,24 +81,26 @@ export function AuthScreen() {
 
         if (!res?.error && res?.data?.user) {
           user = res.data.user;
-          try {
-            await supabase
-              .from('profiles')
-              .upsert({
-                id: user.id,
-                display_name: guestName,
-                avatar_emoji: guestAvatar,
-              }, { onConflict: 'id' });
+          // Sync profile & carry-over stats in background so Guest login opens Home immediately!
+          void (async () => {
+            try {
+              await supabase
+                .from('profiles')
+                .upsert({
+                  id: user.id,
+                  display_name: guestName,
+                  avatar_emoji: guestAvatar,
+                }, { onConflict: 'id' });
 
-            // Restore previously earned guest stats into the newly signed-in anonymous session (if V5 RPC is active)
-            if ((restoredStats.survival_best_score || 0) > 0 || (restoredStats.rank_stars || 0) > 0) {
-              await supabase.rpc('sync_guest_identity', {
-                p_guest_client_id: guest.id,
-                p_display_name: guestName,
-                p_avatar_emoji: guestAvatar,
-              }).catch(() => {});
-            }
-          } catch {}
+              if ((restoredStats.survival_best_score || 0) > 0 || (restoredStats.rank_stars || 0) > 0) {
+                await supabase.rpc('sync_guest_identity', {
+                  p_guest_client_id: guest.id,
+                  p_display_name: guestName,
+                  p_avatar_emoji: guestAvatar,
+                }).catch(() => {});
+              }
+            } catch {}
+          })();
         }
       } catch {}
     }

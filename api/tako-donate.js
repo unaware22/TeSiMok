@@ -14,6 +14,41 @@
 const MUANI_PRICE_IDR = 5000;
 const ALLOWED_METHODS = new Set(['qris', 'gopay', 'dana']);
 const ALLOWED_POWERUPS = new Set(['sparkle', 'hidden_message', 'priority_pin', 'floating_coins', 'fire']);
+const ALLOWED_ORIGINS = new Set([
+  'https://www.tesimok.my.id',
+  'https://tesimok.my.id',
+  'https://te-si-mok.vercel.app',
+]);
+
+// Lightweight per-IP sliding-window rate limiter to deter API key quota exhaustion & DB flood
+const ipRateBuckets = new Map();
+function isRateLimited(ip, maxHits = 6, windowMs = 60_000) {
+  const now = Date.now();
+  const key = String(ip || 'unknown').slice(0, 64);
+  const hits = (ipRateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (hits.length >= maxHits) return true;
+  hits.push(now);
+  ipRateBuckets.set(key, hits);
+  if (ipRateBuckets.size > 2000) ipRateBuckets.clear();
+  return false;
+}
+
+function isAllowedOrigin(req) {
+  const origin = String(req.headers?.origin || '').trim();
+  if (!origin) return true; // same-origin non-CORS or server checks
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
+
+function validateTakoPaymentUrl(rawUrl, fallbackUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.protocol === 'https:' && (parsed.hostname === 'tako.id' || parsed.hostname.endsWith('.tako.id'))) {
+      return parsed.href;
+    }
+  } catch {}
+  return fallbackUrl;
+}
 
 function cleanText(val, maxLen, fallback = '') {
   if (typeof val !== 'string') return fallback;
@@ -51,6 +86,20 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  if (!isAllowedOrigin(req)) {
+    return res.status(403).json({ error: 'Forbidden origin' });
+  }
+
+  const clientIp = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress;
+  if (isRateLimited(clientIp, 6, 60_000)) {
+    return res.status(429).json({ error: 'Terlalu banyak permintaan donasi. Coba lagi dalam 1 menit.' });
+  }
+
+  const contentLen = Number(req.headers['content-length'] || 0);
+  if (contentLen > 240_000) {
+    return res.status(413).json({ error: 'Payload terlalu besar' });
   }
 
   const takoApiKey = process.env.TAKO_API_KEY;
@@ -111,9 +160,10 @@ export default async function handler(req, res) {
     }
 
     const d = takoJson?.data || takoJson || {};
-    const paymentId = String(d.paymentId || d.transactionId || d.id || '');
-    const giftId = String(d.giftId || d.relatedGiftId || d.gift?.id || '');
-    const paymentUrl = d.paymentUrl || d.payment?.paymentUrl || (paymentId ? `https://tako.id/pay/${paymentId}` : fallbackUrl);
+    const paymentId = String(d.paymentId || d.transactionId || d.id || '').slice(0, 80);
+    const giftId = String(d.giftId || d.relatedGiftId || d.gift?.id || '').slice(0, 80);
+    const rawPayUrl = d.paymentUrl || d.payment?.paymentUrl || (paymentId ? `https://tako.id/pay/${encodeURIComponent(paymentId)}` : fallbackUrl);
+    const paymentUrl = validateTakoPaymentUrl(rawPayUrl, fallbackUrl);
 
     // 2. Store pending record in Supabase (supports both new `sb_secret_...` and legacy JWT `service_role` keys)
     const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;

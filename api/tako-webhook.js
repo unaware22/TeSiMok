@@ -19,6 +19,8 @@
 import crypto from 'node:crypto';
 
 const MUANI_PRICE_IDR = 5000;
+const MAX_BODY_BYTES = 65_536;
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
 
 export const config = {
   api: {
@@ -29,15 +31,25 @@ export const config = {
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+    let total = 0;
+    req.on('data', (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
 
 function verifyTakoSignature(rawBody, signatureHeader, secret) {
-  if (!secret) return true; // If user didn't configure a callback secret yet, allow but warn
-  if (!signatureHeader) return false;
+  // FAIL-CLOSED: NEVER accept unsigned webhooks when TAKO_CALLBACK_SECRET is unset!
+  if (!secret || !signatureHeader) return false;
 
   const provided = String(signatureHeader).replace(/^sha256=/i, '').trim();
   const expectedHex = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
@@ -76,9 +88,23 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const rawBody = await readRawBody(req);
-  const sig = req.headers['x-tako-signature'] || req.headers['X-Tako-Signature'];
   const secret = process.env.TAKO_CALLBACK_SECRET || '';
+  if (!secret) {
+    console.error('[tako-webhook] TAKO_CALLBACK_SECRET is not configured');
+    return res.status(503).json({ error: 'Webhook not configured' });
+  }
+
+  let rawBody;
+  try {
+    rawBody = await readRawBody(req);
+  } catch (err) {
+    if (err?.message === 'PAYLOAD_TOO_LARGE') {
+      return res.status(413).json({ error: 'Payload too large' });
+    }
+    return res.status(400).json({ error: 'Failed to read request body' });
+  }
+
+  const sig = req.headers['x-tako-signature'] || req.headers['X-Tako-Signature'];
 
   if (!verifyTakoSignature(rawBody, sig, secret)) {
     return res.status(401).json({ error: 'Invalid webhook signature' });
@@ -96,13 +122,15 @@ export default async function handler(req, res) {
   }
 
   const data = payload?.data || {};
-  const paymentId = String(data.id || '');
-  const giftId = data.relatedGiftId ? String(data.relatedGiftId) : null;
-  const amountIdr = Math.max(MUANI_PRICE_IDR, Math.floor(Number(data.amount ?? data.price ?? 0)));
+  const rawPaymentId = String(data.id || '').trim();
+  const rawGiftId = data.relatedGiftId ? String(data.relatedGiftId).trim() : null;
+  const paymentId = SAFE_ID_RE.test(rawPaymentId) ? rawPaymentId : '';
+  const giftId = rawGiftId && SAFE_ID_RE.test(rawGiftId) ? rawGiftId : null;
+  const amountIdr = Math.max(MUANI_PRICE_IDR, Math.min(500_000_000, Math.floor(Number(data.amount ?? data.price ?? 0))));
 
-  // Ignore plain balance top-ups that are not a creator gift
+  // Ignore plain balance top-ups or malformed IDs (blocks PostgREST filter injection!)
   if (!giftId && !paymentId) {
-    return res.status(200).json({ ok: true, ignored: 'not_a_gift' });
+    return res.status(200).json({ ok: true, ignored: 'not_a_valid_gift' });
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -178,7 +206,8 @@ export default async function handler(req, res) {
 
   if (!insertRes.ok) {
     const errText = await insertRes.text().catch(() => '');
-    return res.status(500).json({ error: `Failed to record verified donation: ${errText}` });
+    console.error('[tako-webhook] Supabase insert failed:', insertRes.status, errText);
+    return res.status(500).json({ error: 'Failed to record verified donation' });
   }
 
   // 4. Mark pending row as paid

@@ -215,7 +215,12 @@ export function playAudioClip(audioUrl, { onEnd = null } = {}) {
   }
 
   const audio = new Audio(audioUrl);
-  audio.crossOrigin = 'anonymous';
+  // Only set crossOrigin for external HTTPS origins; setting it on same-origin Cloudflare-cached MP3s
+  // can cause mobile Safari/Chrome playback rejection when CORS headers aren't returned on same-origin hits.
+  if (/^https?:\/\//i.test(audioUrl) && !audioUrl.startsWith(window.location.origin)) {
+    audio.crossOrigin = 'anonymous';
+  }
+  audio.preload = 'auto';
   activeHtmlAudio = audio;
 
   const finish = () => {

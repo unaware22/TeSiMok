@@ -388,9 +388,10 @@ export function GameScreen({ mode = 'all' } = {}) {
         loop: true,
         muted: true,
         playsinline: true,
+        'webkit-playsinline': 'true',
         preload: 'auto',
       });
-      // Enforce silent autoplay via DOM properties so browsers never block motion while choosing
+      // Enforce silent autoplay via DOM properties so mobile & desktop browsers never block motion while choosing
       videoNode.muted = true;
       videoNode.defaultMuted = true;
       videoNode.playsInline = true;
@@ -486,28 +487,30 @@ export function GameScreen({ mode = 'all' } = {}) {
     const stage = document.getElementById('video-stage');
     if (stage) stage.classList.add('video-stage--revealed');
 
-    // Brief beat after correct/wrong ding/buzzer so the sticker's real original audio plays clearly in sync
-    videoRevealTimer = setTimeout(() => {
-      videoRevealTimer = null;
-      if (run.finished) return;
+    const videoEl = document.getElementById('sticker-video-el');
+    const separateAudio = q.audio_url && q.audio_url !== q.video_url ? q.audio_url : null;
+    const correctOptAudio = (q.audio_options || []).find((o) => o.isCorrect)?.audioUrl || null;
 
-      const videoEl = document.getElementById('sticker-video-el');
-      const separateAudio = q.audio_url && q.audio_url !== q.video_url ? q.audio_url : null;
-
-      if (videoEl && q.video_url) {
-        try {
-          videoEl.currentTime = 0;
-          // If video has its own built-in audio (no separate audio_url), unmute the video directly.
-          // If a separate audio_url is provided, keep video muted and play audio_url in sync to prevent echo.
-          videoEl.muted = Boolean(separateAudio);
-          videoEl.volume = 1;
-          videoEl.play().catch(() => {});
-        } catch {}
-        if (separateAudio) playAudioClip(separateAudio);
-      } else if (q.audio_url) {
-        playAudioClip(q.audio_url);
+    // Immediately unlock & unmute inside the direct user tap/click gesture (required by iOS Safari & mobile Chrome!)
+    if (videoEl && q.video_url) {
+      try {
+        videoEl.currentTime = 0;
+        videoEl.muted = Boolean(separateAudio);
+        videoEl.volume = 1;
+        const p = videoEl.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            // Fallback to MP3 audio clip if mobile browser blocks unmuted video playback
+            if (correctOptAudio) playAudioClip(correctOptAudio);
+          });
+        }
+      } catch {
+        if (correctOptAudio) playAudioClip(correctOptAudio);
       }
-    }, 360);
+      if (separateAudio) playAudioClip(separateAudio);
+    } else if (q.audio_url || correctOptAudio) {
+      playAudioClip(q.audio_url || correctOptAudio);
+    }
   }
 
   function handleAudioPick(q, opt, card) {

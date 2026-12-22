@@ -13,6 +13,7 @@ import { fetchProfilesMap } from './profile.js';
 import { normaliseQuestion } from './stages.js';
 import { BATTLE_POINTS_PER_CORRECT, BATTLE_STREAK_BONUS } from '../config/game.js';
 import { recordLocalBattleResult } from './fallback-data.js';
+import { registerPendingRankedSync } from './leaderboard.js';
 import { getState } from '../state/store.js';
 
 // ============================================================
@@ -120,20 +121,22 @@ export async function recordBattleResult({
     activeProfile,
   });
 
-  // Non-blocking remote sync with hard 5s guard so post-match screen NEVER freezes on stale tokens
-  void Promise.race([
+  // Non-blocking remote sync with hard 6s guard & tracked so Ranked Hub waits cleanly before refreshing
+  const syncTask = Promise.race([
     (async () => {
       const { data: { session } } = await supabase.auth.getSession();
       const uid = session?.user?.id;
       if (!uid) return;
 
-      await supabase
-        .from('profiles')
-        .upsert({
-          id: uid,
-          display_name: localRes.profile?.display_name || 'Pemain',
-          avatar_emoji: localRes.profile?.avatar_emoji || 'preset:shades',
-        }, { onConflict: 'id', ignoreDuplicates: true });
+      try {
+        await supabase
+          .from('profiles')
+          .upsert({
+            id: uid,
+            display_name: localRes.profile?.display_name || 'Pemain',
+            avatar_emoji: localRes.profile?.avatar_emoji || 'preset:shades',
+          }, { onConflict: 'id', ignoreDuplicates: true });
+      } catch {}
 
       try {
         await rpc('record_ranked_match_result', {
@@ -142,24 +145,27 @@ export async function recordBattleResult({
           p_score: Math.max(0, Math.min(50000, Math.floor(Number(myScore) || 0))),
         });
       } catch {
-        await supabase
-          .from('profiles')
-          .update({
-            rank_stars: localRes.newStars,
-            rating: localRes.newStars,
-            star_raising_pts: localRes.newRaising,
-            protection_pts: localRes.newProtection,
-            ranked_wins: localRes.profile.ranked_wins,
-            ranked_losses: localRes.profile.ranked_losses,
-            ranked_draws: localRes.profile.ranked_draws,
-            total_score: localRes.profile.total_score,
-          })
-          .eq('id', uid);
+        try {
+          await supabase
+            .from('profiles')
+            .update({
+              rank_stars: localRes.newStars,
+              rating: localRes.newStars,
+              star_raising_pts: localRes.newRaising,
+              protection_pts: localRes.newProtection,
+              ranked_wins: localRes.profile.ranked_wins,
+              ranked_losses: localRes.profile.ranked_losses,
+              ranked_draws: localRes.profile.ranked_draws,
+              total_score: localRes.profile.total_score,
+            })
+            .eq('id', uid);
+        } catch {}
       }
     })(),
-    new Promise((resolve) => setTimeout(resolve, 5000)),
+    new Promise((resolve) => setTimeout(resolve, 6000)),
   ]).catch(() => {});
 
+  registerPendingRankedSync(syncTask);
   return Promise.resolve(localRes);
 }
 

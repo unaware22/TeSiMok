@@ -43,11 +43,26 @@ async function fetchPublicLeaderboardRpc(fnName, params = {}, timeoutMs = 7500) 
   }
 }
 
+let pendingSurvivalSync = null;
+let pendingRankedSync = null;
+
+export function registerPendingRankedSync(promise) {
+  pendingRankedSync = promise;
+  promise?.finally?.(() => {
+    if (pendingRankedSync === promise) pendingRankedSync = null;
+  });
+}
+
 // ============================================================
 // 1. Survival Leaderboard (Beranda)
 // ============================================================
 
 export async function fetchSurvivalLeaderboard(limit = 50) {
+  // Wait briefly (max 2.5s) if a just-finished Survival run is still committing to Supabase
+  if (pendingSurvivalSync) {
+    await Promise.race([pendingSurvivalSync, new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
+  }
+
   let list = [];
   let loadedFromServer = false;
 
@@ -148,20 +163,24 @@ export function recordSurvivalResult({ score = 0, roundsSurvived = 0 }) {
   const activeProfile = getState().profile;
   const local = recordLocalSurvivalResult(safeScore, safeRounds, activeProfile);
 
-  // Fire-and-forget remote sync with strict 5s timeout guard
-  void Promise.race([
+  // Non-blocking remote sync (UI opens instantly in 0ms!), tracked by `pendingSurvivalSync`
+  // so clicking "Kembali ke Beranda" waits briefly for the save to land before fetching leaderboard!
+  const syncTask = Promise.race([
     (async () => {
       const { data: { session } } = await supabase.auth.getSession();
       const uid = session?.user?.id;
       if (!uid) return;
 
-      await supabase
-        .from('profiles')
-        .upsert({
-          id: uid,
-          display_name: local.profile?.display_name || 'Pemain',
-          avatar_emoji: local.profile?.avatar_emoji || 'preset:shades',
-        }, { onConflict: 'id', ignoreDuplicates: true });
+      // Best-effort ensure profile row exists — NEVER abort score RPC if upsert fails!
+      try {
+        await supabase
+          .from('profiles')
+          .upsert({
+            id: uid,
+            display_name: local.profile?.display_name || 'Pemain',
+            avatar_emoji: local.profile?.avatar_emoji || 'preset:shades',
+          }, { onConflict: 'id', ignoreDuplicates: true });
+      } catch {}
 
       try {
         await rpc('record_survival_score', {
@@ -169,18 +188,25 @@ export function recordSurvivalResult({ score = 0, roundsSurvived = 0 }) {
           p_rounds: safeRounds,
         });
       } catch {
-        await supabase
-          .from('profiles')
-          .update({
-            survival_best_score: local.bestScore,
-            survival_best_rounds: local.bestRounds,
-            total_score: Math.max(local.profile.total_score || 0, local.bestScore),
-          })
-          .eq('id', uid);
+        try {
+          await supabase
+            .from('profiles')
+            .update({
+              survival_best_score: local.bestScore,
+              survival_best_rounds: local.bestRounds,
+              total_score: Math.max(local.profile.total_score || 0, local.bestScore),
+            })
+            .eq('id', uid);
+        } catch {}
       }
     })(),
-    new Promise((resolve) => setTimeout(resolve, 5000)),
+    new Promise((resolve) => setTimeout(resolve, 6000)),
   ]).catch(() => {});
+
+  pendingSurvivalSync = syncTask;
+  syncTask.finally(() => {
+    if (pendingSurvivalSync === syncTask) pendingSurvivalSync = null;
+  });
 
   return Promise.resolve(local);
 }
@@ -190,6 +216,10 @@ export function recordSurvivalResult({ score = 0, roundsSurvived = 0 }) {
 // ============================================================
 
 export async function fetchRankedLeaderboard(limit = 50) {
+  if (pendingRankedSync) {
+    await Promise.race([pendingRankedSync, new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
+  }
+
   let list = [];
   let loadedFromServer = false;
 

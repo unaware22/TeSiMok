@@ -243,13 +243,38 @@ export async function pickSurvivalBatch(mode = 'all', count = 12, { seenKeys = n
     const master = buildMasterPool();
     if (!master.length) return [];
 
+    const isFreshCycle = seenKeys.size === 0;
     let unseen = master.filter((item) => !seenKeys.has(getStickerUniqueKey(item)));
     if (unseen.length === 0) {
       seenKeys.clear();
       unseen = master;
     }
 
-    const deck = shuffle(unseen);
+    let deck = shuffle(unseen);
+
+    // On a fresh Survival cycle, guarantee at least 1 of EACH of the 4 sticker types
+    // appears randomly within the opening 5 rounds so every player experiences Video+Audio,
+    // Video+Text, Zoom 1/8, and Censored Text right away — while STILL having ZERO duplicates!
+    if ((isFreshCycle || unseen.length === master.length) && mode === 'all' && deck.length >= 6) {
+      const guaranteedTypes = ['zoom_sticker', 'censored_text', 'video_censored_text', 'video_audio'];
+      const opener = [];
+      const pickedKeys = new Set();
+
+      for (const t of guaranteedTypes) {
+        const match = deck.find((item) => item.sticker_type === t && !pickedKeys.has(getStickerUniqueKey(item)));
+        if (match) {
+          opener.push(match);
+          pickedKeys.add(getStickerUniqueKey(match));
+        }
+      }
+      const rest = deck.filter((item) => !pickedKeys.has(getStickerUniqueKey(item)));
+      // Fill opener to 5 cards so the 4 types land in fresh random slots across Rounds 1-5
+      if (rest.length > 0 && opener.length < 5) {
+        opener.push(rest.shift());
+      }
+      deck = [...shuffle(opener), ...rest];
+    }
+
     if (lastKey && deck.length > 1 && getStickerUniqueKey(deck[0]) === lastKey) {
       const swapIdx = 1 + secureRandInt(deck.length - 1);
       [deck[0], deck[swapIdx]] = [deck[swapIdx], deck[0]];

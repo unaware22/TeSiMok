@@ -22,6 +22,7 @@ import {
 } from '../services/donation.js';
 import { MUANI_PRICE_IDR, MUANI_PRESETS, TAKO_URL } from '../config/game.js';
 import { formatRupiah, formatNumber } from '../lib/format.js';
+import { sanitizeExternalUrl } from '../lib/security.js';
 import { getState } from '../state/store.js';
 
 const POWERUP_META = Object.fromEntries(DONATION_POWERUPS.map((p) => [p.id, p]));
@@ -484,12 +485,14 @@ export function DonationScreen() {
       });
 
       if (res?.configured && res?.paymentUrl) {
-        window.open(res.paymentUrl, '_blank', 'noopener,noreferrer');
+        const safePayUrl = sanitizeExternalUrl(res.paymentUrl, ['tako.id']) || TAKO_URL;
+        window.open(safePayUrl, '_blank', 'noopener,noreferrer');
         toast('Halaman pembayaran dibuka — begitu lunas, donasi & pesanmu otomatis tampil di papan donasi!', 'ok', 4200);
         messageText = '';
         selectedPowerUps.clear();
       } else {
-        window.open(res?.fallbackUrl || TAKO_URL, '_blank', 'noopener,noreferrer');
+        const safeFallback = sanitizeExternalUrl(res?.fallbackUrl, ['tako.id']) || TAKO_URL;
+        window.open(safeFallback, '_blank', 'noopener,noreferrer');
         toast('Halaman pembayaran dibuka. Pasang TAKO_API_KEY + Webhook di Vercel agar nama, pesan & papan donasi sinkron otomatis.', 'info', 4600);
       }
     } catch (err) {

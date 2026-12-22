@@ -129,8 +129,11 @@ async function boot() {
 
   const existing = getState();
   const hasCached = Boolean(existing.user && existing.profile);
+  const isOAuthCallback = window.location.hash.includes('access_token=')
+    || window.location.hash.includes('refresh_token=')
+    || new URLSearchParams(window.location.search).has('code');
 
-  if (hasCached) {
+  if (hasCached && !isOAuthCallback) {
     setSoundEnabled(existing.profile.sound_enabled !== false);
     router.start('home');
     ensureHealthyGuestSession().finally(() => {
@@ -150,32 +153,49 @@ async function boot() {
       const profile = await loadProfile();
       if (profile) {
         setSoundEnabled(profile.sound_enabled !== false);
-        if (window.location.hash.includes('/auth') || !window.location.hash) {
+        const h = window.location.hash || '';
+        const shouldGoHome = !h || h.includes('/auth') || h.includes('access_token=') || h.includes('refresh_token=');
+        if (shouldGoHome) {
+          // Clean OAuth query params (?code=...) from URL bar after sign-in completes
+          if (window.location.search) {
+            window.history.replaceState(null, '', `${window.location.pathname}#/home`);
+          }
           router.navigate('home', {}, { replace: true });
         }
       }
     }
   });
 
-  if (!hasCached) {
+  if (!hasCached || isOAuthCallback) {
     let session = null;
     try {
       session = await Promise.race([
         getSession(),
-        new Promise((resolve) => setTimeout(() => resolve(null), 2200)),
+        new Promise((resolve) => setTimeout(() => resolve(null), isOAuthCallback ? 5500 : 2200)),
       ]);
     } catch {}
+
+    // If returning from Google OAuth and session is still exchanging, wait briefly for SIGNED_IN
+    if (!session?.user && isOAuthCallback) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      try { session = await getSession(); } catch {}
+    }
 
     if (session?.user) {
       const profile = await loadProfile().catch(() => null);
       if (profile) {
         setSoundEnabled(profile.sound_enabled !== false);
+        if (window.location.search) {
+          window.history.replaceState(null, '', `${window.location.pathname}#/home`);
+        }
         router.start('home');
         return;
       }
     }
 
-    clearSession();
+    if (!isOAuthCallback) {
+      clearSession();
+    }
     router.start('auth');
   }
 }

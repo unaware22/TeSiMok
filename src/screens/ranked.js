@@ -268,8 +268,9 @@ export function RankedScreen() {
     }, 1000);
 
     try {
-      const { battleId, role, matched } = await joinQueue();
+      const { battleId, role, matched, userId } = await joinQueue();
       if (!isMounted || match.view !== 'searching') return;
+      if (userId) match.myId = userId;
       match.battleId = battleId;
       match.role = role;
 
@@ -279,24 +280,43 @@ export function RankedScreen() {
       }
 
       match.unsubMatch = watchMatchmaking(battleId, () => onMatchedRealPlayer());
+      let pollTick = 0;
       match.pollId = setInterval(async () => {
+        if (!isMounted || match.view !== 'searching') return;
+        pollTick += 1;
         try {
-          const snap = await getBattleState(battleId);
-          if (snap && (snap.opponent_joined || (snap.status && snap.status !== 'waiting'))) {
+          const snap = await getBattleState(match.battleId);
+          if (snap && snap.opponent_joined && (snap.status === 'active' || snap.status === 'countdown')) {
             onMatchedRealPlayer();
+            return;
+          }
+          // Every ~3.6s (or immediately if room was cancelled), heartbeat & merge any waiting opponents
+          if (snap?.status === 'cancelled' || pollTick % 3 === 0) {
+            const re = await joinQueue();
+            if (!isMounted || match.view !== 'searching') return;
+            if (re.userId) match.myId = re.userId;
+            if (re.battleId && re.battleId !== match.battleId) {
+              match.battleId = re.battleId;
+              match.role = re.role;
+              match.unsubMatch?.();
+              match.unsubMatch = watchMatchmaking(re.battleId, () => onMatchedRealPlayer());
+            }
+            if (re.matched) {
+              onMatchedRealPlayer();
+            }
           }
         } catch {}
       }, Math.min(1200, MATCH_POLL_INTERVAL_MS));
 
       // Match #1 & #2: warm-up bot after 4.5s if no human joins.
-      // Match #3+: prioritize real humans first for 15s, then offer instant option so player is NEVER stuck forever!
+      // Match #3+: prioritize real humans for 12s, then reveal an optional instant bot button while keeping real PvP queue active!
       if (match.allowWarmupBot) {
         match.botTimer = setTimeout(() => {
           if (isMounted && match.view === 'searching') {
             const id = match.battleId;
             const r = match.role;
             cleanupRealtime();
-            if (id && r === 'player_a') cancelQueue(id).catch(() => {});
+            if (id && r !== 'player_b') cancelQueue(id).catch(() => {});
             startWarmupOpponent();
           }
         }, 4500);
@@ -305,8 +325,10 @@ export function RankedScreen() {
           if (isMounted && match.view === 'searching') {
             const note = document.getElementById('search-status-note');
             if (note) {
-              note.textContent = `Belum ada pemain asli lain yang antre saat ini (${getOnlineCount()} online). Tetap menunggu lawan asli...`;
+              note.textContent = `Belum ada pemain asli lain yang antre saat ini (${getOnlineCount()} online). Tetap menunggu lawan asli, atau langsung mulai lawan bot latihan.`;
             }
+            const botSlot = document.getElementById('search-bot-option');
+            if (botSlot) botSlot.classList.remove('hidden');
           }
         }, 12000);
       }
@@ -318,13 +340,15 @@ export function RankedScreen() {
           if (isMounted && match.view === 'searching') {
             startWarmupOpponent();
           }
-        }, 3200);
+        }, 2800);
       } else {
-        // Match #3+: NEVER spawn a bot — inform player clearly and keep waiting/retry queue
+        // Match #3+: inform player clearly and offer instant retry or bot match instead of infinite hang
         const statusEl = document.getElementById('search-status-note');
         if (statusEl) {
-          statusEl.textContent = 'Antrean pemain asli belum aktif di server. Pastikan sudah login/Anonymous Auth aktif di Supabase, atau tunggu lawan lain masuk.';
+          statusEl.textContent = `Antrean server sibuk (${err.message || 'koneksi lambat'}). Kamu bisa coba lagi atau langsung lawan bot latihan.`;
         }
+        const botSlot = document.getElementById('search-bot-option');
+        if (botSlot) botSlot.classList.remove('hidden');
       }
     }
   }
@@ -347,10 +371,24 @@ export function RankedScreen() {
               el('p', { class: 't-body', id: 'search-status-note' },
                 match.allowWarmupBot
                   ? `Mencocokkan lawan di ${myTier.name} (${formatNumber(myStars)} bintang)`
-                  : `Menunggu pemain asli di ${myTier.name} (${getOnlineCount()} pemain online)`),
+                  : `Mencari pemain asli di ${myTier.name} (${getOnlineCount()} pemain online)...`),
             ),
             el('div', { class: 't-mono', id: 'search-elapsed', style: { fontSize: '18px', fontWeight: '500', color: 'var(--text-secondary)' } }, '00:00'),
-            el('div', { style: { width: '100%', maxWidth: '260px' } },
+            el('div', { class: 'stack gap-2', style: { width: '100%', maxWidth: '280px' } },
+              el('div', { id: 'search-bot-option', class: 'hidden' },
+                Button({
+                  label: 'Lawan Bot Latihan',
+                  variant: 'secondary',
+                  block: true,
+                  onClick: () => {
+                    const id = match.battleId;
+                    const role = match.role;
+                    cleanupRealtime();
+                    if (id && role !== 'player_b') cancelQueue(id).catch(() => {});
+                    startWarmupOpponent();
+                  },
+                }),
+              ),
               Button({
                 label: 'Batalkan',
                 variant: 'ghost',
@@ -359,7 +397,7 @@ export function RankedScreen() {
                   const id = match.battleId;
                   const role = match.role;
                   cleanupRealtime();
-                  if (id && role === 'player_a') cancelQueue(id).catch(() => {});
+                  if (id && role !== 'player_b') cancelQueue(id).catch(() => {});
                   renderHub();
                 },
               }),
@@ -375,10 +413,14 @@ export function RankedScreen() {
     cleanupRealtime();
 
     try {
+      const withGuard = (promise, ms, fallback) => Promise.race([
+        promise.catch(() => fallback),
+        new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+      ]);
       const [snap, opp, qs] = await Promise.all([
-        getBattleState(match.battleId).catch(() => null),
-        fetchOpponent(match.battleId, match.myId).catch(() => null),
-        fetchBattleQuestions(match.battleId).catch(() => []),
+        withGuard(getBattleState(match.battleId), 4000, null),
+        withGuard(fetchOpponent(match.battleId, match.myId), 4000, null),
+        withGuard(fetchBattleQuestions(match.battleId), 4500, []),
       ]);
       if (!isMounted || match.finished) return;
 
@@ -466,6 +508,22 @@ export function RankedScreen() {
   }
 
   function watchLiveBattle() {
+    const syncFromSnap = (snap) => {
+      if (!snap || match.finished) return;
+      const prevOppCorrect = match.oppCorrect;
+      if (typeof snap.my_score === 'number') match.myScore = Math.max(match.myScore, snap.my_score);
+      if (typeof snap.opp_score === 'number') match.oppScore = Math.max(match.oppScore, snap.opp_score);
+      if (typeof snap.my_correct === 'number') match.myCorrect = Math.max(match.myCorrect, snap.my_correct);
+      if (typeof snap.opp_correct === 'number') match.oppCorrect = Math.max(match.oppCorrect, snap.opp_correct);
+      updateScores();
+      if (match.oppCorrect > prevOppCorrect && match.oppIndex < match.oppCorrect) {
+        advanceOpponent(true);
+      }
+      if (snap.status === 'finished' && !match.finished) {
+        finalizeBattle({ winner: snap.winner, is_draw: snap.is_draw });
+      }
+    };
+
     match.unsubBattle = watchBattle(match.battleId, {
       onBattle: (row) => {
         if (!row) return;
@@ -476,7 +534,6 @@ export function RankedScreen() {
         match.myCorrect = iAmA ? row.correct_a : row.correct_b;
         match.oppCorrect = iAmA ? row.correct_b : row.correct_a;
         updateScores();
-        // Fallback sync if oppCorrect advanced without onAnswer event arriving first
         if (match.oppCorrect > prevOppCorrect && match.oppIndex < match.oppCorrect) {
           advanceOpponent(true);
         }
@@ -487,6 +544,16 @@ export function RankedScreen() {
         advanceOpponent(Boolean(ansRow.is_correct));
       },
     });
+
+    // Reliable fallback poll so live scores & opponent progress always sync even if Realtime WS drops
+    clearInterval(match.pollId);
+    match.pollId = setInterval(async () => {
+      if (!isMounted || match.finished || !match.battleId) return;
+      try {
+        const snap = await getBattleState(match.battleId);
+        syncFromSnap(snap);
+      } catch {}
+    }, 1800);
   }
 
   // ============================================================
@@ -1072,7 +1139,7 @@ export function RankedScreen() {
   }
 
   return () => {
-    if (match.view === 'searching' && match.battleId && match.role === 'player_a') {
+    if (match.view === 'searching' && match.battleId && match.role !== 'player_b') {
       cancelQueue(match.battleId).catch(() => {});
     }
     isMounted = false;

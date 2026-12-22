@@ -76,7 +76,7 @@ export async function fetchProfilesMap(userIds = []) {
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, display_name, avatar_emoji, avatar_url, rating')
+      .select('id, display_name, avatar_emoji, avatar_url, rank_stars, rating')
       .in('id', unique);
 
     if (!error && data) {

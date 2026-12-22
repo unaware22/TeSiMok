@@ -159,11 +159,13 @@ export default async function handler(req, res) {
       });
     }
 
-    const d = takoJson?.data || takoJson || {};
-    const paymentId = String(d.paymentId || d.transactionId || d.id || '').slice(0, 80);
+    // Tako REST API v1 returns `{ statusCode: 206, result: { success, giftId, transactionId, paymentUrl } }`
+    const d = takoJson?.result || takoJson?.data || takoJson || {};
+    const paymentId = String(d.transactionId || d.paymentId || d.id || '').slice(0, 80);
     const giftId = String(d.giftId || d.relatedGiftId || d.gift?.id || '').slice(0, 80);
-    const rawPayUrl = d.paymentUrl || d.payment?.paymentUrl || (paymentId ? `https://tako.id/pay/${encodeURIComponent(paymentId)}` : fallbackUrl);
+    const rawPayUrl = d.paymentUrl || d.payment?.paymentUrl || (paymentId ? `https://tako.id/pay/${encodeURIComponent(paymentId)}` : '');
     const paymentUrl = validateTakoPaymentUrl(rawPayUrl, fallbackUrl);
+    const directCheckout = Boolean(rawPayUrl && paymentUrl !== fallbackUrl);
 
     // 2. Store pending record in Supabase (supports both new `sb_secret_...` and legacy JWT `service_role` keys)
     const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -198,6 +200,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       configured: true,
+      directCheckout,
       paymentId,
       giftId,
       paymentUrl,

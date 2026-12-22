@@ -173,7 +173,7 @@ export default async function handler(req, res) {
       });
       if (gRes.ok) {
         const gj = await gRes.json().catch(() => null);
-        giftDetails = gj?.data || gj || null;
+        giftDetails = gj?.result || gj?.data || gj || null;
       }
     } catch {}
   }

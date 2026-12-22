@@ -72,7 +72,7 @@ export function AuthScreen() {
       try {
         const res = await Promise.race([
           signInAnonymouslyAsGuest(guestName, guestAvatar),
-          new Promise((resolve) => setTimeout(() => resolve({ data: null, error: new Error('timeout') }), 3200)),
+          new Promise((resolve) => setTimeout(() => resolve({ data: null, error: new Error('timeout') }), 5500)),
         ]);
 
         if (res?.error && String(res.error.message || '').toLowerCase().includes('anonymous')) {

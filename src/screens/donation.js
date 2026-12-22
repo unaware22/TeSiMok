@@ -89,7 +89,7 @@ export function DonationScreen() {
     loadData();
     sfx.starGain(true);
     triggerConfetti();
-    toast('Donasi baru masuk dan langsung tercatat di papan donasi!', 'ok', 3200);
+    toast('Donasi baru masuk!', 'ok', 2800);
   });
 
   async function loadData() {
@@ -195,7 +195,7 @@ export function DonationScreen() {
       class: 'input',
       rows: '2',
       maxlength: '140',
-      placeholder: 'Tulis pesan dukungan — otomatis masuk ke Tako.id & papan donasi saat lunas',
+      placeholder: 'Tulis pesan dukungan...',
       style: { resize: 'none' },
       onInput: (e) => {
         messageText = e.target.value;
@@ -212,8 +212,7 @@ export function DonationScreen() {
           el('section', { class: 'panel stack gap-4', 'aria-label': 'Form donasi Muani' },
             el('div', {},
               el('h1', { class: 't-section-title', style: { fontSize: '20px' } }, 'Donasi Muani'),
-              el('p', { class: 't-body', style: { marginTop: '4px' } },
-                '1 Muani = Rp 5.000 · Donasi lunas otomatis masuk ke papan donasi beserta pesan & Power Up'),
+              el('p', { class: 't-body', style: { marginTop: '4px' } }, '1 Muani = Rp 5.000'),
             ),
 
             // Preset Muani Grid
@@ -276,12 +275,9 @@ export function DonationScreen() {
               msgInput,
             ),
 
-            // Power Up Selector (unlocks by Muani tier and renders live visual effects on the leaderboard!)
+            // Power Up Selector
             el('div', { class: 'stack gap-2' },
-              el('div', { class: 'row-between' },
-                el('span', { class: 'field__label' }, 'Power Up tampilan'),
-                el('span', { class: 't-meta' }, 'Tampil di papan donasi'),
-              ),
+              el('span', { class: 'field__label' }, 'Power Up'),
               el('div', { class: 'powerup-grid' },
                 ...DONATION_POWERUPS.map((pu) => {
                   const unlocked = muaniCount >= pu.minMuani;
@@ -314,7 +310,6 @@ export function DonationScreen() {
             el('div', { class: 'row gap-3', style: { padding: '10px 12px', background: 'var(--bg-raised)', borderRadius: '8px', border: '1px solid var(--border-hairline)' } },
               el('span', { class: 'lb-avatar' }, renderAvatarImg(profile)),
               el('div', { class: 'grow' },
-                el('div', { class: 't-meta' }, 'Otomatis tampil setelah pembayaran lunas'),
                 el('div', { id: 'donor-live-preview', style: { fontSize: '13px', fontWeight: '500' } },
                   `${profile?.display_name || 'Pemain'} · ${formatNumber(muaniCount)} Muani (${formatRupiah(totalRp)})`),
               ),
@@ -345,7 +340,7 @@ export function DonationScreen() {
                 : leaderboard.length === 0
                   ? EmptyState({
                       title: 'Belum ada donatur',
-                      text: 'Donasi yang lunas otomatis tercatat di sini lengkap dengan pesan & Power Up',
+                      text: 'Jadilah donatur pertama',
                     })
                   : el('div', { class: 'lb-list' },
                       el('div', { class: 'lb-header lb-grid--donation' },
@@ -393,12 +388,7 @@ export function DonationScreen() {
 
             // Social Media Support Card (Instagram & TikTok)
             el('section', { class: 'panel stack gap-3', 'aria-label': 'Dukungan media sosial' },
-              el('div', { class: 'row-between' },
-                el('div', {},
-                  el('h2', { class: 'panel__title' }, 'Dukung lewat media sosial'),
-                  el('p', { class: 't-meta', style: { marginTop: '2px' } }, 'Follow untuk update stiker & fitur terbaru Tesimok'),
-                ),
-              ),
+              el('h2', { class: 'panel__title' }, 'Media sosial'),
               el('div', { class: 'social-support-grid' },
                 el('a', {
                   class: 'social-link-card social-link-card--ig',
@@ -476,6 +466,26 @@ export function DonationScreen() {
     updateLiveAmountDom();
     sfx.tap();
 
+    // Pre-open tab synchronously during click gesture so mobile/desktop browsers never block Tako checkout popup
+    const payTab = window.open('', '_blank');
+    if (payTab) {
+      try {
+        payTab.opener = null;
+        payTab.document.title = 'Menyiapkan pembayaran Tako.id...';
+      } catch {}
+    }
+
+    const openPaymentUrl = (url) => {
+      if (payTab && !payTab.closed) {
+        try {
+          payTab.location.replace(url);
+          return;
+        } catch {}
+      }
+      const win = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!win) window.location.assign(url);
+    };
+
     try {
       const res = await createTakoDonation({
         muaniCount,
@@ -484,18 +494,21 @@ export function DonationScreen() {
         powerUps: [...selectedPowerUps],
       });
 
-      if (res?.configured && res?.paymentUrl) {
+      if (res?.configured && res?.paymentUrl && res.paymentUrl !== TAKO_URL) {
         const safePayUrl = sanitizeExternalUrl(res.paymentUrl, ['tako.id']) || TAKO_URL;
-        window.open(safePayUrl, '_blank', 'noopener,noreferrer');
-        toast('Halaman pembayaran dibuka — begitu lunas, donasi & pesanmu otomatis tampil di papan donasi!', 'ok', 4200);
+        openPaymentUrl(safePayUrl);
+        toast('Halaman pembayaran dibuka', 'ok', 2800);
         messageText = '';
         selectedPowerUps.clear();
       } else {
-        const safeFallback = sanitizeExternalUrl(res?.fallbackUrl, ['tako.id']) || TAKO_URL;
-        window.open(safeFallback, '_blank', 'noopener,noreferrer');
-        toast('Halaman pembayaran dibuka. Pasang TAKO_API_KEY + Webhook di Vercel agar nama, pesan & papan donasi sinkron otomatis.', 'info', 4600);
+        const safeFallback = sanitizeExternalUrl(res?.fallbackUrl || res?.paymentUrl, ['tako.id']) || TAKO_URL;
+        openPaymentUrl(safeFallback);
+        toast('Halaman Tako.id dibuka', 'info', 2800);
       }
     } catch (err) {
+      if (payTab && !payTab.closed) {
+        try { payTab.close(); } catch {}
+      }
       toast(err.message || 'Gagal memulai transaksi donasi', 'bad', 3600);
     } finally {
       submitting = false;

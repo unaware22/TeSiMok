@@ -13,6 +13,13 @@ export default defineConfig({
   server: {
     port: 5173,
     headers: SECURITY_HEADERS,
+    proxy: {
+      '/api': {
+        target: 'https://www.tesimok.my.id',
+        changeOrigin: true,
+        secure: true,
+      },
+    },
   },
   preview: {
     headers: SECURITY_HEADERS,
